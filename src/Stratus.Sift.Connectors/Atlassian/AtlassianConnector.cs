@@ -120,6 +120,7 @@ public sealed class AtlassianConnector : IConnector, IConnectorCheckpointScopePr
         EnsureInitialized();
         var drives = new List<IRemoteDrive>();
         var productAccessible = false;
+        HttpRequestException? tlsFailure = null;
         if (_jiraApi != null)
         {
             try
@@ -129,6 +130,8 @@ public sealed class AtlassianConnector : IConnector, IConnectorCheckpointScopePr
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                if (ex is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } tlsError)
+                    tlsFailure = tlsError;
                 _logger?.LogWarning(ex, "Jira projects are not accessible with the supplied Atlassian credentials; Confluence will still be scanned.");
             }
         }
@@ -140,11 +143,16 @@ public sealed class AtlassianConnector : IConnector, IConnectorCheckpointScopePr
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (ex is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } tlsError)
+                tlsFailure = tlsError;
             _logger?.LogWarning(ex, "Confluence is not accessible with the supplied Atlassian credentials; Jira results will still be scanned.");
         }
 
         if (!productAccessible)
         {
+            if (tlsFailure != null)
+                throw new InvalidOperationException("TLS negotiation failed while connecting to Atlassian.", tlsFailure);
+
             throw new InvalidOperationException("The supplied Atlassian credentials could not access Jira or Confluence.");
         }
 

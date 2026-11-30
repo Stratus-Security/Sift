@@ -10,7 +10,8 @@ using Kerberos.NET.Credentials;
 
 namespace Stratus.Sift.Cli;
 
-internal sealed partial class ActiveDirectoryLdapDiscovery(CliDnsResolver dnsResolver, DomainControllerLocator controllerLocator)
+internal sealed partial class ActiveDirectoryLdapDiscovery(
+    CliDnsResolver dnsResolver, DomainControllerLocator controllerLocator, bool skipLdapsCertificateValidation = false)
 {
     private const int LdapPort = 389;
     private const int ErrorSuccess = 0;
@@ -94,7 +95,7 @@ internal sealed partial class ActiveDirectoryLdapDiscovery(CliDnsResolver dnsRes
             if (!OperatingSystem.IsWindows() && credential is not null)
             {
                 return await PortableLdapDiscovery.EnumerateComputersAsync(
-                    connectionTarget, authenticationHostName, credential,
+                    connectionTarget, authenticationHostName, credential, skipLdapsCertificateValidation,
                     count => progress?.ComputersFound(count), cancellationToken).ConfigureAwait(false);
             }
             using var connection = CreateConnection(connectionTarget, authenticationHostName, credential, strictKerberos);
@@ -147,11 +148,7 @@ internal sealed partial class ActiveDirectoryLdapDiscovery(CliDnsResolver dnsRes
 
             throw ActiveDirectoryComputerSearchPolicy.PageLimitExceeded();
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not (OperationCanceledException or LdapsConnectionException))
         {
             var mode = !OperatingSystem.IsWindows() && credential is not null
                 ? "LDAPS password authentication"

@@ -30,14 +30,15 @@ internal static class CliScanRunner
         IConnector? connectorOverride = null,
         bool fullScan = DefaultFullScan,
         CancellationToken cancellationToken = default,
-        bool showBanner = true)
+        bool showBanner = true,
+        bool insecure = false)
     {
         var effectiveOutputOptions = ResolveOutputOptions(outputOptions, fullScan);
         await using var display = new CliProgressDisplay(
             $"Remote {providerName} scan",
             effectiveOutputOptions,
             showBanner);
-        await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, Program.CreateHost, cancellationToken);
+        await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, () => Program.CreateHost(insecure), cancellationToken);
         var throttleNotifications = session.Host.Services.GetRequiredService<ThrottleNotificationHub>();
         var checkpointStore = session.Host.Services.GetRequiredService<CliCheckpointStore>();
         var resumeStore = session.Host.Services.GetRequiredService<CliResumeStore>();
@@ -236,7 +237,8 @@ internal static class CliScanRunner
         IPAddress? dnsServer = null,
         bool fullScan = DefaultFullScan,
         CancellationToken cancellationToken = default,
-        bool showBanner = true)
+        bool showBanner = true,
+        bool insecure = false)
     {
         var effectiveOutputOptions = ResolveOutputOptions(outputOptions, fullScan);
         performanceOptions ??= new CliFilesystemPerformanceOptions();
@@ -251,7 +253,7 @@ internal static class CliScanRunner
             ? $"Local scan of {target.Value}"
             : $"{target.DisplayName} crawl", effectiveOutputOptions, showBanner);
 
-        await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, Program.CreateHost, cancellationToken);
+        await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, () => Program.CreateHost(insecure), cancellationToken);
         var fileScanner = session.Host.Services.GetRequiredService<FileScanner>();
         var standardEnumerator = session.Host.Services.GetRequiredService<StandardFileSystemEnumerator>();
         var resumeStore = session.Host.Services.GetRequiredService<CliResumeStore>();
@@ -391,7 +393,10 @@ internal static class CliScanRunner
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            display.WriteEvent($"Error: failed to discover SMB shares: {GetErrorMessage(ex)}", ConsoleColor.Red);
+            var message = ex is LdapsConnectionException
+                ? ex.Message
+                : $"failed to discover SMB shares: {GetErrorMessage(ex)}";
+            display.WriteEvent($"Error: {message}", ConsoleColor.Red);
             display.IncrementErrors();
             display.Complete("Network crawl failed");
             return CliExitCodes.Failed;
@@ -1162,6 +1167,17 @@ internal static class CliScanRunner
 
     private static string GetErrorMessage(Exception exception)
     {
+        for (Exception? current = exception; current != null; current = current.InnerException)
+        {
+            if (current is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } tlsError)
+            {
+                var cause = tlsError.InnerException ?? tlsError;
+                var rootCause = cause.GetBaseException();
+                var detail = cause == rootCause ? cause.Message : $"{cause.Message} {rootCause.Message}";
+                return $"HTTPS TLS handshake failed. {detail} " +
+                       "Check the endpoint's TLS settings and that the issuing CA of the server or HTTPS inspection proxy is trusted.";
+            }
+        }
         return exception.GetBaseException().Message;
     }
 

@@ -18,7 +18,8 @@ internal static class CliAnalysisRunner
         bool sensitiveOnly,
         CliLlmOptions? llmOptions = null,
         CliOutputOptions? outputOptions = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool insecure = false)
     {
         if (string.IsNullOrWhiteSpace(inputPath))
         {
@@ -54,7 +55,7 @@ internal static class CliAnalysisRunner
         {
             if (llmOptions?.Enabled == true)
             {
-                llmHost = Program.CreateHost();
+                llmHost = Program.CreateHost(insecure);
                 llmValidator = await CliLlmValidationSupport.CreateValidatorAsync(llmHost.Services, llmOptions, display, cancellationToken);
                 effectiveLlmOptions = llmOptions with { SensitiveOnly = sensitiveOnly };
                 display.SetPhase("Re-analyzing findings with Ollama");

@@ -58,14 +58,18 @@ public partial class SharePointConnector
             }
             else
             {
-                if (_workloadCredential == null || _cloud.GraphRoot.Host != "graph.microsoft.com")
+                if (_workloadCredential is not { } credential || _cloud.GraphRoot.Host != "graph.microsoft.com")
                 { WorkloadUnavailable(name, "an available Worldwide credential is needed"); continue; }
+
+                Microsoft365ServiceReader CreateReader(Uri root, string[] scopes)
+                    => new(credential, root, scopes, _httpsHandlerFactory?.Invoke(false));
+
                 if (name == "powerbi")
-                    drives.Add(new Microsoft365PowerBIDrive(new(_workloadCredential, new("https://api.powerbi.com/v1.0/myorg/"),
+                    drives.Add(new Microsoft365PowerBIDrive(CreateReader(new("https://api.powerbi.com/v1.0/myorg/"),
                         ["https://analysis.windows.net/powerbi/api/.default"]), _tenantId, _workloads.MaxItems));
-                if (name == "powerplatform") drives.Add(new Microsoft365PowerPlatformDrive(_workloadCredential, _tenantId, _workloads));
+                if (name == "powerplatform") drives.Add(new Microsoft365PowerPlatformDrive(credential, _tenantId, _workloads, CreateReader));
                 if (name == "engage")
-                    drives.Add(new Microsoft365EngageDrive(new(_workloadCredential, new("https://www.yammer.com/api/v1/"),
+                    drives.Add(new Microsoft365EngageDrive(CreateReader(new("https://www.yammer.com/api/v1/"),
                         ["https://www.yammer.com/.default"]), _tenantId, _workloads.MaxItems));
             }
         }

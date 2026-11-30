@@ -12,7 +12,9 @@ using SMBLibrary;
 using System.DirectoryServices.Protocols;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -70,12 +72,77 @@ public class CliNetworkScanTests
         var request = new CertificateRequest("CN=dc.example.test", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
 
-        Assert.True(PortableLdapDiscovery.VerifyControllerCertificate(
+        Assert.Equal(SslPolicyErrors.None, PortableLdapDiscovery.GetControllerCertificateErrors(
             certificate, "dc.example.test", SslPolicyErrors.RemoteCertificateNameMismatch));
-        Assert.False(PortableLdapDiscovery.VerifyControllerCertificate(
-            certificate, "other.example.test", SslPolicyErrors.RemoteCertificateNameMismatch));
-        Assert.False(PortableLdapDiscovery.VerifyControllerCertificate(
-            certificate, "dc.example.test", SslPolicyErrors.RemoteCertificateChainErrors));
+        Assert.Equal(SslPolicyErrors.RemoteCertificateNameMismatch, PortableLdapDiscovery.GetControllerCertificateErrors(
+            certificate, "other.example.test", SslPolicyErrors.None));
+        Assert.Equal(SslPolicyErrors.RemoteCertificateChainErrors, PortableLdapDiscovery.GetControllerCertificateErrors(
+            certificate, "dc.example.test", SslPolicyErrors.RemoteCertificateChainErrors | SslPolicyErrors.RemoteCertificateNameMismatch));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PortableLdapConnection_RequiresTrustedCertificateUnlessInsecure(bool insecure)
+    {
+        const string controller = "dc.example.test";
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest($"CN={controller}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var selfSigned = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        using var certificate = X509CertificateLoader.LoadPkcs12(selfSigned.Export(X509ContentType.Pkcs12), null);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var connect = PortableLdapDiscovery.ConnectAsync(IPAddress.Loopback.ToString(), controller, port, insecure, timeout.Token);
+
+        using var peer = await listener.AcceptTcpClientAsync(timeout.Token);
+        using var tls = new SslStream(peer.GetStream());
+        try
+        {
+            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, timeout.Token);
+        }
+        catch (Exception ex) when (!insecure && ex is (AuthenticationException or IOException))
+        {
+            // TLS can report the client's certificate rejection at either end of the handshake.
+        }
+
+        if (insecure)
+        {
+            using var connection = await connect;
+            Assert.True(connection.Connected);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<LdapsConnectionException>(() => connect);
+            Assert.Contains($"domain controller '{controller}' on TCP/{port}", error.Message);
+            Assert.Contains("RemoteCertificateChainErrors", error.Message);
+            Assert.DoesNotContain("RemoteCertificateNameMismatch", error.Message);
+            Assert.Contains("issuing CA", error.Message);
+            Assert.Contains("--insecure", error.Message);
+        }
+    }
+
+    [Fact]
+    public async Task PortableLdapConnection_ReportsHandshakeFailureWithControllerAndSniHint()
+    {
+        const string controller = "dc.example.test";
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var connect = PortableLdapDiscovery.ConnectAsync(IPAddress.Loopback.ToString(), controller, port,
+            skipCertificateValidation: true, timeout.Token);
+
+        using var peer = await listener.AcceptTcpClientAsync(timeout.Token);
+        using var stream = peer.GetStream();
+        await stream.WriteAsync("HTTP/1.1 400 Bad Request\r\n\r\n"u8.ToArray(), timeout.Token);
+
+        var error = await Assert.ThrowsAsync<LdapsConnectionException>(() => connect);
+        Assert.Contains($"Could not establish an LDAPS connection to domain controller '{controller}' on TCP/{port}", error.Message);
+        Assert.Contains("TLS server name (SNI)", error.Message);
+        Assert.Contains("omit --dns-server", error.Message);
+        Assert.DoesNotContain("--insecure", error.Message);
     }
 
     [Fact]

@@ -11,17 +11,23 @@ internal static class CliCommandFactory
     internal static RootCommand BuildRootCommand()
     {
         var rootCommand = new RootCommand("Stratus Sift CLI - Scan local folders, SMB targets, Microsoft 365, Slack, and Atlassian");
-        rootCommand.Add(CreateLocalCommand());
-        rootCommand.Add(CreateDomainCommand());
-        rootCommand.Add(CreateNetworkCommand());
-        rootCommand.Add(CreateMicrosoft365Command());
-        rootCommand.Add(CreateSlackCommand());
-        rootCommand.Add(CreateAtlassianCommand());
-        rootCommand.Add(CreateAnalyzeCommand());
+        var insecureOption = new Option<bool>("--insecure")
+        {
+            Recursive = true,
+            Description = "Skip server certificate validation for Sift's outbound HTTPS requests and Linux LDAPS domain discovery."
+        };
+        rootCommand.Add(insecureOption);
+        rootCommand.Add(CreateLocalCommand(insecureOption));
+        rootCommand.Add(CreateDomainCommand(insecureOption));
+        rootCommand.Add(CreateNetworkCommand(insecureOption));
+        rootCommand.Add(CreateMicrosoft365Command(insecureOption));
+        rootCommand.Add(CreateSlackCommand(insecureOption));
+        rootCommand.Add(CreateAtlassianCommand(insecureOption));
+        rootCommand.Add(CreateAnalyzeCommand(insecureOption));
         return rootCommand;
     }
 
-    private static Command CreateAnalyzeCommand()
+    private static Command CreateAnalyzeCommand(Option<bool> insecureOption)
     {
         var inputOption = new Option<string>("--input")
         {
@@ -115,13 +121,14 @@ internal static class CliCommandFactory
                 result.GetValue(sensitiveOnlyOption),
                 BuildAnalyzeLlmOptions(result, llmValidateOption, sensitiveOnlyOption, ollamaUrlOption, ollamaModelOption, llmTimeoutSecondsOption, llmThinkingLevelOption),
                 BuildOutputOptions(result, outputOption, outputFormatOption, snafflerModeOption, verboseOption),
-                cancellationToken), cancellationToken);
+                cancellationToken,
+                insecure: result.GetValue(insecureOption)), cancellationToken);
         });
 
         return command;
     }
 
-    private static Command CreateLocalCommand()
+    private static Command CreateLocalCommand(Option<bool> insecureOption)
     {
         var pathOption = new Option<string>("--path")
         {
@@ -173,13 +180,14 @@ internal static class CliCommandFactory
                 performanceOptions: BuildFilesystemPerformanceOptions(result, performanceOptions),
                 fullScan: !result.GetValue(commonOptions.Resume),
                 cancellationToken: cancellationToken,
-                showBanner: !result.GetValue(commonOptions.NoBanner)), cancellationToken);
+                showBanner: !result.GetValue(commonOptions.NoBanner),
+                insecure: result.GetValue(insecureOption)), cancellationToken);
         });
 
         return command;
     }
 
-    private static Command CreateDomainCommand()
+    private static Command CreateDomainCommand(Option<bool> insecureOption)
     {
         var commonOptions = CreateCommonScanOptions();
         var performanceOptions = CreateFilesystemPerformanceOptions();
@@ -282,13 +290,14 @@ internal static class CliCommandFactory
                 dnsServer: ParseDnsServer(result, dnsServerOption),
                 fullScan: !result.GetValue(commonOptions.Resume),
                 cancellationToken: cancellationToken,
-                showBanner: !result.GetValue(commonOptions.NoBanner)), cancellationToken);
+                showBanner: !result.GetValue(commonOptions.NoBanner),
+                insecure: result.GetValue(insecureOption)), cancellationToken);
         });
 
         return command;
     }
 
-    private static Command CreateNetworkCommand()
+    private static Command CreateNetworkCommand(Option<bool> insecureOption)
     {
         var subnetOption = new Option<string>("--subnet")
         {
@@ -416,13 +425,14 @@ internal static class CliCommandFactory
                 dnsServer: ParseDnsServer(result, dnsServerOption),
                 fullScan: !result.GetValue(commonOptions.Resume),
                 cancellationToken: cancellationToken,
-                showBanner: !result.GetValue(commonOptions.NoBanner)), cancellationToken);
+                showBanner: !result.GetValue(commonOptions.NoBanner),
+                insecure: result.GetValue(insecureOption)), cancellationToken);
         });
 
         return command;
     }
 
-    private static Command CreateMicrosoft365Command()
+    private static Command CreateMicrosoft365Command(Option<bool> insecureOption)
     {
         var options = CreateMicrosoft365Options();
         var command = new Command("m365", "Scan Microsoft 365 storage and all supported service workloads using available access")
@@ -481,13 +491,14 @@ internal static class CliCommandFactory
                 BuildOutputOptions(result, options.Output, options.OutputFormat, options.SnafflerMode, options.Verbose),
                 fullScan: !result.GetValue(options.Resume),
                 cancellationToken: cancellationToken,
-                showBanner: !result.GetValue(options.NoBanner)), cancellationToken);
+                showBanner: !result.GetValue(options.NoBanner),
+                insecure: result.GetValue(insecureOption)), cancellationToken);
         });
 
         return command;
     }
 
-    private static Command CreateSlackCommand()
+    private static Command CreateSlackCommand(Option<bool> insecureOption)
     {
         var tokenOption = new Option<string>("--token")
         {
@@ -582,6 +593,7 @@ internal static class CliCommandFactory
             {
                 var config = CliConnectorConfiguration.ParseConnectorConfig(result.GetValue(configOption));
                 AddConnectorValues(config, "Channel", result.GetValue(channelOption));
+                var insecure = result.GetValue(insecureOption);
                 if (result.GetValue(browserOption))
                 {
 #if SIFT_NATIVE_AOT
@@ -589,7 +601,7 @@ internal static class CliCommandFactory
 #else
                     SetConnectorValue(config, "BrowserChannel", result.GetValue(browserChannelOption));
                     SetConnectorValue(config, "WorkspaceUrl", result.GetValue(workspaceUrlOption));
-                    await using var browserConnector = new SlackBrowserConnector();
+                    await using var browserConnector = new SlackBrowserConnector(insecure);
                     return await CliScanRunner.RunConnectorScanAsync(
                         CommonConstants.ConnectorProviders.Slack,
                         config,
@@ -601,7 +613,8 @@ internal static class CliCommandFactory
                         connectorOverride: browserConnector,
                         fullScan: result.GetValue(fullScanOption) && !result.GetValue(common.Resume),
                         cancellationToken: cancellationToken,
-                        showBanner: !result.GetValue(common.NoBanner));
+                        showBanner: !result.GetValue(common.NoBanner),
+                        insecure: insecure);
 #endif
                 }
 
@@ -616,14 +629,15 @@ internal static class CliCommandFactory
                     BuildOutputOptions(result, common),
                     fullScan: result.GetValue(fullScanOption) && !result.GetValue(common.Resume),
                     cancellationToken: cancellationToken,
-                    showBanner: !result.GetValue(common.NoBanner));
+                    showBanner: !result.GetValue(common.NoBanner),
+                    insecure: insecure);
             }, cancellationToken);
         });
 
         return command;
     }
 
-    private static Command CreateAtlassianCommand()
+    private static Command CreateAtlassianCommand(Option<bool> insecureOption)
     {
         var urlOption = new Option<string>("--url")
         {
@@ -698,7 +712,8 @@ internal static class CliCommandFactory
                 BuildOutputOptions(result, common),
                 fullScan: result.GetValue(fullScanOption) && !result.GetValue(common.Resume),
                 cancellationToken: cancellationToken,
-                showBanner: !result.GetValue(common.NoBanner)), cancellationToken);
+                showBanner: !result.GetValue(common.NoBanner),
+                insecure: result.GetValue(insecureOption)), cancellationToken);
         });
 
         return command;

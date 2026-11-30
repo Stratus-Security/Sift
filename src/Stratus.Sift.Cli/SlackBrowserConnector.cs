@@ -11,7 +11,7 @@ using Stratus.Sift.Core.Enums;
 
 namespace Stratus.Sift.Cli;
 
-internal sealed class SlackBrowserConnector : IConnector, IConnectorCheckpointScopeProvider, IAsyncDisposable
+internal sealed class SlackBrowserConnector(bool insecure = false) : IConnector, IConnectorCheckpointScopeProvider, IAsyncDisposable
 {
     private SlackBrowserSession? _session;
     private HashSet<string>? _channelFilter;
@@ -34,7 +34,7 @@ internal sealed class SlackBrowserConnector : IConnector, IConnectorCheckpointSc
         var channel = configuration.GetValueOrDefault("BrowserChannel")
             ?? (OperatingSystem.IsWindows() ? "msedge" : "chrome");
         var workspaceUrl = configuration.GetValueOrDefault("WorkspaceUrl");
-        _session = await SlackBrowserSession.OpenAsync(channel, workspaceUrl, cancellationToken);
+        _session = await SlackBrowserSession.OpenAsync(channel, workspaceUrl, insecure, cancellationToken);
         _workspaceId = _session.WorkspaceId;
         _workspaceName = _session.WorkspaceName;
         _workspaceUrl = _session.WorkspaceUrl;
@@ -236,6 +236,7 @@ internal sealed partial class SlackBrowserSession : ISlackBrowserSession, IAsync
     internal static async Task<SlackBrowserSession> OpenAsync(
         string browserChannel,
         string? workspaceUrl,
+        bool insecure,
         CancellationToken cancellationToken)
     {
         var root = Path.Combine(Path.GetTempPath(), "StratusSift", "slack-live-browser", Guid.NewGuid().ToString("N"));
@@ -253,6 +254,7 @@ internal sealed partial class SlackBrowserSession : ISlackBrowserSession, IAsync
             {
                 Channel = browserChannel.ToLowerInvariant(),
                 Headless = false,
+                IgnoreHTTPSErrors = insecure,
                 AcceptDownloads = false,
                 DownloadsPath = downloads
             });

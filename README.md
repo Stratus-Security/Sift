@@ -94,6 +94,8 @@ Options:
   -?, -h, --help                                Show help and usage information
 ```
 
+Add `--insecure` to skip server certificate validation for Sift's outbound HTTPS requests and Linux LDAPS domain discovery for that run. HTTPS requests include Microsoft 365 token requests, Slack, Atlassian, and HTTPS Ollama endpoints. SMB and any external browser used for Microsoft sign-in use their own connection settings. Prefer trusting your organization's issuing CA so certificate validation can stay enabled.
+
 ## Benchmarks
 
 To quantify performance, we ran comparable scans against synthetic file repositories. Snaffler was patched to report completion immediately instead of waiting for its once-per-minute check-in, keeping the comparison fair.
@@ -191,7 +193,9 @@ Pass-the-hash uses explicit NTLMv2 and works for `network --device` and `network
 
 On Linux, `network` supports explicit domain passwords, target-local passwords (`--local`), NT hashes, and a Kerberos ticket in a FILE credential cache. `domain` uses DNS SRV records to locate a controller and paged LDAP searches to find computers. With an explicit password, it normally binds over LDAPS on port 636; trust the controller certificate's issuing CA in the Linux trust store. With `--kerberos` or an existing ticket, it uses the system LDAP GSSAPI mechanism on port 389. Install the distribution's GSSAPI SASL module if that mechanism is missing (for example, `libsasl2-modules-gssapi-mit` on Debian-based systems). Set `KRB5CCNAME=FILE:/path/to/cache` for ticket-based SMB scans; the default FILE cache at `/tmp/krb5cc_<uid>` is also supported. Keep the scanner clock synchronized with the domain controllers for Kerberos.
 
-For Linux domain scans, supply the AD DNS domain with `--domain` or a qualified `--username`, or use a ticket whose realm identifies the domain. `--dns-server` can resolve controller SRV records and target hostnames without changing the system resolver. The TLS certificate must match the controller's DNS hostname; a trusted CA is still required when connecting to an IP supplied by DNS.
+For Linux domain scans, supply the AD DNS domain with `--domain` or a qualified `--username`, or use a ticket whose realm identifies the domain. `--dns-server` can resolve controller SRV records and target hostnames without changing the system resolver. For LDAPS certificate errors, specify the FQDN on the certificate with `--domain-controller` and ensure the certificate is current and its issuing CA is trusted by the Linux system running Sift. Use `--insecure` as a temporary bypass. LDAPS still encrypts the connection, but Sift skips verification of the controller's identity.
+
+If an LDAPS proxy requires a TLS server name (SNI), specify its system-resolvable FQDN with `--domain-controller` and omit `--dns-server`. Connecting by IP can cause the proxy to reject the handshake before certificate validation.
 
 `--nt-hash` (`-H`) and `--nt-hash-env` accept these forms. Surrounding whitespace and optional quotes are trimmed; hexadecimal letters are case-insensitive.
 

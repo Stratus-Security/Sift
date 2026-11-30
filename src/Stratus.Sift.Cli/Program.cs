@@ -1,9 +1,11 @@
+using Azure.Core.Pipeline;
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Stratus.Sift.Connectors.Interfaces;
 using Stratus.Sift.Connectors.Services;
+using Stratus.Sift.Connectors.SharePoint;
 using Stratus.Sift.FileSystem;
 using Stratus.Sift.Scanner.Interfaces;
 using Stratus.Sift.Scanner.Services;
@@ -40,7 +42,9 @@ public class Program
         return CliCommandFactory.BuildRootCommand();
     }
 
-    internal static IHost CreateHost()
+    internal static IHost CreateHost() => CreateHost(insecure: false);
+
+    internal static IHost CreateHost(bool insecure)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -55,7 +59,10 @@ public class Program
         builder.Services.AddSingleton<ThrottleNotificationHub>();
         builder.Services.AddSingleton<CliDnsResolver>();
         builder.Services.AddSingleton<DomainControllerLocator>();
-        builder.Services.AddSingleton<ActiveDirectoryLdapDiscovery>();
+        builder.Services.AddSingleton(provider => new ActiveDirectoryLdapDiscovery(
+            provider.GetRequiredService<CliDnsResolver>(),
+            provider.GetRequiredService<DomainControllerLocator>(),
+            skipLdapsCertificateValidation: insecure));
         builder.Services.AddSingleton<SmbDiscoveryService>();
         builder.Services.AddSingleton<SmbKerberosService>();
         builder.Services.AddSingleton<IValidator, Stratus.Sift.Scanner.Validators.LuhnValidator>();
@@ -97,11 +104,54 @@ public class Program
 
         builder.Services.AddHttpClient();
 
-        builder.Services.AddTransient<IConnector, Stratus.Sift.Connectors.SharePoint.SharePointConnector>();
+        if (insecure)
+        {
+            ConfigureInsecureHttps(builder.Services);
+        }
+        else
+        {
+            builder.Services.AddTransient<IConnector, SharePointConnector>();
+        }
         builder.Services.AddTransient<IConnector, Stratus.Sift.Connectors.Slack.SlackConnector>();
         builder.Services.AddTransient<IConnector, Stratus.Sift.Connectors.Atlassian.AtlassianConnector>();
 
         return builder.Build();
+    }
+
+    private static void ConfigureInsecureHttps(IServiceCollection services)
+    {
+        const string microsoft365 = "Microsoft365";
+        const string microsoft365NoRedirects = "Microsoft365NoRedirects";
+        const string entra = "Entra";
+
+        services.ConfigureHttpClientDefaults(client =>
+            client.ConfigurePrimaryHttpMessageHandler(() => CreateInsecureHttpsHandler()));
+        services.AddHttpClient(microsoft365);
+        services.AddHttpClient(microsoft365NoRedirects)
+            .ConfigurePrimaryHttpMessageHandler(() => CreateInsecureHttpsHandler(allowAutoRedirect: false));
+        services.AddHttpClient(entra, client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => CreateInsecureHttpsHandler(allowAutoRedirect: false, useCookies: false));
+        services.AddSingleton(provider =>
+            new HttpClientTransport(provider.GetRequiredService<IHttpClientFactory>().CreateClient(entra)));
+        services.AddTransient<IConnector>(provider =>
+        {
+            var handlers = provider.GetRequiredService<IHttpMessageHandlerFactory>();
+            return new SharePointConnector(
+                provider.GetRequiredService<ILogger<SharePointConnector>>(),
+                provider.GetRequiredService<ThrottleNotificationHub>(),
+                allowAutoRedirect => handlers.CreateHandler(allowAutoRedirect ? microsoft365 : microsoft365NoRedirects),
+                provider.GetRequiredService<HttpClientTransport>());
+        });
+    }
+
+    private static HttpClientHandler CreateInsecureHttpsHandler(bool allowAutoRedirect = true, bool useCookies = true)
+    {
+        return new HttpClientHandler
+        {
+            AllowAutoRedirect = allowAutoRedirect,
+            UseCookies = useCookies,
+            ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+        };
     }
 }
 

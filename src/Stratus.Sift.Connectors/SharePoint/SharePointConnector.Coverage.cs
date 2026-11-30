@@ -18,7 +18,7 @@ public partial class SharePointConnector
             X509KeyStorageFlags.EphemeralKeySet);
         if (!certificate.HasPrivateKey) throw new ArgumentException("CertificatePath must contain a private key.");
         return new ClientCertificateCredential(_tenantId, clientId, certificate,
-            new ClientCertificateCredentialOptions { AuthorityHost = authority });
+            ConfigureCredential(new ClientCertificateCredentialOptions { AuthorityHost = authority }));
     }
 
     private async Task<IReadOnlyCollection<Site>> ExpandSitesAsync(IEnumerable<Site> roots, CancellationToken ct)

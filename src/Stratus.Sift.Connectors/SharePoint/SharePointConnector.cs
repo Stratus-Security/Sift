@@ -1,4 +1,5 @@
 using Azure.Core;
+using Azure.Core.Pipeline;
 using Azure.Identity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Graph;
@@ -35,6 +36,8 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
     private string _checkpointScope = string.Empty;
     private readonly ILogger<SharePointConnector>? _logger;
     private readonly ThrottleNotificationHub? _throttleNotifications;
+    private readonly Func<bool, HttpMessageHandler>? _httpsHandlerFactory;
+    private readonly HttpPipelineTransport? _authenticationTransport;
     private readonly List<Uri> _configuredSiteTargets = [];
     private readonly List<string> _configuredDriveIds = [];
     private bool _useConfiguredTargets;
@@ -48,9 +51,20 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
     public ConnectorDiscoveryReport DiscoveryReport { get; private set; } = ConnectorDiscoveryReport.Empty;
 
     public SharePointConnector(ILogger<SharePointConnector>? logger = null, ThrottleNotificationHub? throttleNotifications = null)
+        : this(logger, throttleNotifications, null, null)
+    {
+    }
+
+    internal SharePointConnector(
+        ILogger<SharePointConnector>? logger,
+        ThrottleNotificationHub? throttleNotifications,
+        Func<bool, HttpMessageHandler>? httpsHandlerFactory,
+        HttpPipelineTransport? authenticationTransport)
     {
         _logger = logger;
         _throttleNotifications = throttleNotifications;
+        _httpsHandlerFactory = httpsHandlerFactory;
+        _authenticationTransport = authenticationTransport;
     }
 
     internal SharePointConnector(
@@ -174,16 +188,14 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
 
                 credential = !string.IsNullOrWhiteSpace(config.GetValueOrDefault("CertificatePath"))
                     ? CreateCertificateCredential(config, clientId, authorityHost)
-                    : new ClientSecretCredential(_tenantId, clientId, clientSecret, new ClientSecretCredentialOptions
-                {
-                    AuthorityHost = authorityHost
-                });
+                    : new ClientSecretCredential(_tenantId, clientId, clientSecret,
+                        ConfigureCredential(new ClientSecretCredentialOptions { AuthorityHost = authorityHost }));
 
                 _graphClient = MicrosoftGraphClientBuilder.Create(
                     credential,
                     ProductPrefix,
                     timeout: null,
-                    finalHandler: null,
+                    finalHandler: _httpsHandlerFactory?.Invoke(true),
                     retryOptions: null,
                     throttleNotifications: _throttleNotifications,
                     serviceRoot: _cloud.GraphRoot);
@@ -215,7 +227,7 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
                         ProductPrefix,
                         delegatedScopes,
                         timeout: null,
-                        finalHandler: null,
+                        finalHandler: _httpsHandlerFactory?.Invoke(true),
                         retryOptions: null,
                         throttleNotifications: _throttleNotifications,
                         serviceRoot: _cloud.GraphRoot);
@@ -248,7 +260,8 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
                     credential,
                     ProductPrefix,
                     _logger,
-                    _throttleNotifications);
+                    _throttleNotifications,
+                    _httpsHandlerFactory?.Invoke(true));
                 break;
 
             default:
@@ -257,7 +270,8 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
 
         _workloadCredential = credential;
         if (_graphClient != null)
-            _supplementalRestClient = SharePointRestClient.Create(credential, ProductPrefix, _logger, _throttleNotifications);
+            _supplementalRestClient = SharePointRestClient.Create(credential, ProductPrefix, _logger, _throttleNotifications,
+                _httpsHandlerFactory?.Invoke(true));
         _coverage = _coverage with { NativeClient = _supplementalRestClient ?? _sharePointRestClient, GraphClient = _graphClient,
             GraphPermissionsAreComplete = authMode == SharePointAuthenticationMode.AppOnly };
 
@@ -1635,7 +1649,7 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
             TokenCachePersistenceOptions = CreateTokenCacheOptions()
         };
 
-        var silent = new InteractiveBrowserCredential(options);
+        var silent = new InteractiveBrowserCredential(ConfigureCredential(options));
         return new Microsoft365DelegatedCredential(silent,
             async (context, ct) => { await silent.AuthenticateAsync(context, ct); },
             graphLogin ? [_cloud.GraphRoot.GetLeftPart(UriPartial.Authority) + "/User.Read"] : null,
@@ -1658,11 +1672,18 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
             }
         };
 
-        var silent = new DeviceCodeCredential(options);
+        var silent = new DeviceCodeCredential(ConfigureCredential(options));
         return new Microsoft365DelegatedCredential(silent,
             async (context, ct) => { await silent.AuthenticateAsync(context, ct); },
             graphLogin ? [_cloud.GraphRoot.GetLeftPart(UriPartial.Authority) + "/User.Read"] : null,
             _workloads.RequestAdditionalPermissions);
+    }
+
+    private T ConfigureCredential<T>(T options) where T : TokenCredentialOptions
+    {
+        if (_authenticationTransport != null)
+            options.Transport = _authenticationTransport;
+        return options;
     }
 
     private static TokenCachePersistenceOptions CreateTokenCacheOptions()
