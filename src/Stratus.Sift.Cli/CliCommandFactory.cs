@@ -99,7 +99,7 @@ internal static class CliCommandFactory
             }
         });
 
-        var command = new Command("analyze", "Replay saved JSON findings and optionally re-run LLM validation offline")
+        var command = new Command("analyze", "Replay saved JSON findings; optionally filter with local Ollama.\nExample: sift analyze --input findings.json")
         {
             inputOption,
             llmValidateOption,
@@ -139,7 +139,7 @@ internal static class CliCommandFactory
 
         var commonOptions = CreateCommonScanOptions();
         var performanceOptions = CreateFilesystemPerformanceOptions();
-        var command = new Command("local", "Scan a local folder")
+        var command = new Command("local", "Scan a local folder.\nExample: sift local --path C:\\Data")
         {
             pathOption,
             commonOptions.Binary,
@@ -209,7 +209,7 @@ internal static class CliCommandFactory
                 result.AddError("The --domain-controller value must be a hostname or IP address without a scheme, port, or path.");
             }
         });
-        var command = new Command("domain", "Crawl the current Active Directory domain by auto-discovering accessible SMB shares. Kerberos is preferred, with per-host NTLM fallback unless --kerberos is specified")
+        var command = new Command("domain", "Discover AD computers and scan accessible SMB shares.\nExample (domain identity): sift domain --output findings.log")
         {
             commonOptions.Binary,
             commonOptions.EnumOnly,
@@ -340,7 +340,7 @@ internal static class CliCommandFactory
         var credentialOptions = CreateWindowsCredentialOptions("-a");
         var kerberosOption = CreateKerberosOption();
         var dnsServerOption = CreateDnsServerOption();
-        var command = new Command("network", "Crawl SMB targets on a subnet, a single device, or from a target file. Kerberos is preferred, with per-host NTLM fallback unless --kerberos is specified")
+        var command = new Command("network", "Scan SMB hosts, subnets, or a target file.\nExample: sift network --device SRV01 --output findings.log")
         {
             subnetOption,
             deviceOption,
@@ -435,7 +435,7 @@ internal static class CliCommandFactory
     private static Command CreateMicrosoft365Command(Option<bool> insecureOption)
     {
         var options = CreateMicrosoft365Options();
-        var command = new Command("m365", "Scan Microsoft 365 storage and all supported service workloads using available access")
+        var command = new Command("m365", "Scan accessible Microsoft 365 storage and service workloads.\nExample (SharePoint): sift m365 --sharepoint-url https://contoso.sharepoint.com --config Workloads=storage")
         {
             options.Config,
             options.TenantId,
@@ -558,7 +558,7 @@ internal static class CliCommandFactory
             AllowMultipleArgumentsPerToken = true
         };
         var common = CreateCommonScanOptions();
-        var command = new Command("slack", "Scan accessible Slack channel messages and attachments")
+        var command = new Command("slack", "Scan accessible Slack messages and attachments.\nExample: sift slack --token YOUR_SLACK_TOKEN --output findings.log")
         {
             tokenOption, browserOption, workspaceUrlOption, browserChannelOption, channelOption, fullScanOption, configOption, common.Resume,
             common.Binary, common.EnumOnly, common.LlmValidate, common.LlmSensitiveOnly,
@@ -649,22 +649,22 @@ internal static class CliCommandFactory
         };
         var cloudIdOption = new Option<string>("--cloud-id")
         {
-            Description = "Atlassian Cloud ID for OAuth bearer authentication. If omitted, it is discovered from the token. Alternatively set ATLASSIAN_CLOUD_ID."
+            Description = "Cloud ID for OAuth bearer tokens only; auto-discovered if omitted. Or set ATLASSIAN_CLOUD_ID."
         };
         var tokenOption = new Option<string>("--token")
         {
-            Description = "Atlassian API token (with --email) or OAuth access token. Prefer ATLASSIAN_API_TOKEN to avoid shell history."
+            Description = "Unscoped API token with --email, or OAuth bearer token without it. Prefer ATLASSIAN_API_TOKEN to avoid shell history."
         };
         tokenOption.Aliases.Add("-t");
         var projectOption = new Option<string[]>("--project")
         {
-            Description = "Jira project key or ID. Repeat to select multiple projects; omit to scan all accessible projects.",
+            Description = "Jira project key or ID (repeatable); omit for all accessible projects. Does not filter Confluence.",
             AllowMultipleArgumentsPerToken = true
         };
         projectOption.Aliases.Add("-p");
         var spaceOption = new Option<string[]>("--space")
         {
-            Description = "Confluence space key or ID. Repeat to select multiple spaces; omit to scan all accessible spaces.",
+            Description = "Confluence space key or ID (repeatable); omit for all accessible spaces. Does not filter Jira.",
             AllowMultipleArgumentsPerToken = true
         };
         spaceOption.Aliases.Add("-s");
@@ -683,7 +683,7 @@ internal static class CliCommandFactory
             AllowMultipleArgumentsPerToken = true
         };
         var common = CreateCommonScanOptions();
-        var command = new Command("atlassian", "Scan accessible Jira projects and Confluence pages, blog posts, comments, and attachments")
+        var command = new Command("atlassian", "Scan accessible Jira and Confluence content.\nExample: sift atlassian --url https://example.atlassian.net --email you@example.com --token YOUR_API_TOKEN")
         {
             urlOption, emailOption, cloudIdOption, tokenOption, projectOption, spaceOption, jqlOption,
             fullScanOption, common.Resume, configOption,
@@ -1288,7 +1288,7 @@ internal static class CliCommandFactory
 
         var siteUrlOption = new Option<string[]>("--site-url")
         {
-            Description = "Target one or more SharePoint site, library, folder, AllItems, or Teams-backed SharePoint URLs. Deep browser links are resolved back to their containing site. Omit this for tenant-wide discovery.",
+            Description = "Target SharePoint site, library, or folder URLs (repeatable). Limits storage only; use --config Workloads=storage for storage-only scans.",
             Arity = ArgumentArity.ZeroOrMore
         };
         siteUrlOption.Aliases.Add("-s");

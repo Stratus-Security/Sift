@@ -16,7 +16,7 @@ The quickest way, if you're familiar with Snaffler, is:
 .\sift.exe local --path C:\
 ```
 
-For more advanced commands, check out the [how to](#how-do) section below. It's worth a look.
+For credentials, source selection, and more examples, use the [scan guides](#run-a-scan).
 
 Recent upgrades expand Microsoft 365 service coverage, Office and archive extraction, network target files, and reliable resume handling. See the [changelog](CHANGELOG.md) for the complete upgrade summary and validation limits. Normal scans do not require Ollama; local LLM filtering runs only when explicitly enabled.
 
@@ -26,7 +26,7 @@ Like most things we make, Sift is a tool developed out of frustration. For a whi
 Sift was made with performance and extensibility in mind, to name a few great improvements over existing solutions:
 - Self-contained Native AOT executables with no separate .NET runtime installation.
 - Fewer false positives: Code-based validators refine matches, with optional local LLM filtering.
-- Connector flexibility: Scan local files, network target lists and subnets, AD, Microsoft 365 storage and service workloads, Slack, Jira and Confluence. See [Microsoft 365 coverage](#additional-microsoft-365-workloads) for supported services and access requirements, or the [contribution docs](/CONTRIBUTING.md) to add a connector.
+- Connector flexibility: Scan local files, network target lists and subnets, AD, Microsoft 365 storage and service workloads, Slack, Jira and Confluence. See [Microsoft 365 coverage](#additional-microsoft-365-workloads) for supported services and access requirements, or the [contribution docs](CONTRIBUTING.md) to add a connector.
 - Resumability: Every scan command can continue from durable checkpoints, so an interrupted scan only repeats a small amount of work.
 - Deeper inspection: The tool checks both the head and tail of the document instead of just a smaller head.
 - Performance: Local and SMB scans use a bounded high-throughput pipeline with compiled rules and reusable scan state. See [Benchmarks](#benchmarks) for the test method and measured results.
@@ -41,60 +41,20 @@ Sift was made with performance and extensibility in mind, to name a few great im
 - DNS: Custom DNS servers for those times when you want to use computer names from a non-corp, wowee!
 - ZIPin': Archives are enumerated and reported as `archive.zip!/path/file`. Terms and conditions may apply* (so we don't trigger a zip bomb)
 
-## This is confusing, how do I just find the features I want?
-The good ol' help flag will show the available commands:
+## Run a scan
 
-```
-> .\sift.exe --help
+Download the [release binary](#download), then use the command for your source. These examples use PowerShell on Windows; on Linux or macOS, use `./sift`.
 
-Usage:
-  sift [command] [options]
+| Source | First command | Guide |
+| --- | --- | --- |
+| Local files | `.\sift.exe local --path C:\Data` | [Local](docs/scans/local.md) |
+| Active Directory shares | `.\sift.exe domain` (domain identity) | [Domain](docs/scans/domain.md) |
+| SMB host, share, subnet, or target file | `.\sift.exe network --device SRV01` | [Network](docs/scans/network.md) |
+| Microsoft 365 | `.\sift.exe m365 --sharepoint-url https://contoso.sharepoint.com --config Workloads=storage` | [Microsoft 365](docs/scans/m365.md) |
+| Slack | `.\sift.exe slack` (`SLACK_BOT_TOKEN` set) | [Slack](docs/scans/slack.md) |
+| Jira and Confluence | `.\sift.exe atlassian --url https://example.atlassian.net --email you@example.com` (`ATLASSIAN_API_TOKEN` set) | [Atlassian](docs/scans/atlassian.md) |
 
-Commands:
-  local      Scan a local folder
-  domain     Crawl the current Active Directory domain by auto-discovering accessible SMB shares.
-  network    Crawl SMB targets on a subnet, a single device, or from a target file.
-  m365       Scan Microsoft 365 storage and all supported service workloads using available access
-  slack      Scan accessible Slack channel messages and attachments
-  atlassian  Scan accessible Jira projects and Confluence pages, blog posts, comments, and attachments
-  analyze    Replay saved JSON findings and optionally re-run LLM validation offline
-```
-
-and slap a command on to get help for that specific one:
-```
-> .\sift.exe domain --help
-
-Usage:
-  sift domain [options]
-
-Options:
-  -b, --binary                                  Include binary files in scan.
-  -e, --enum-only                               Enumerate discovered drives, shares, or roots and exit without scanning file content.
-  --llm-validate                                Validate classifier matches with a local Ollama model before reporting findings.
-  --llm-sensitive-only                          Only keep findings that the LLM classifies as sensitive. Requires --llm-validate.
-  --ollama-url <ollama-url>                     Base URL for the Ollama server. [default: http://localhost:11434]
-  --ollama-model <ollama-model>                 Ollama model to use for classifier validation. If omitted with --llm-validate, an interactive prompt is used when possible.
-  --llm-timeout-seconds <llm-timeout-seconds>   Timeout for each Ollama validation request in seconds. [default: 20]
-  --llm-think <off|on|low|medium|high|xhigh>     Ollama thinking mode or level for validation. [default: off]
-  --snaffler, --snaffler-mode                   Render console and CLI text output in Snaffler's logging style.
-  -r, --rules <rules>                           Path to a folder containing sifting rules (JSON). If not provided, bundled defaults are used.
-  -o, --output <output>                         Write scan output to a file. Resumed scans append; new scans replace it.
-  -f, --output-format <output-format>           Output file format. Supported values: cli, json.
-      --verbose                                 Include owner and last edit time in findings (CLI text and JSON).
-  --resume                                      Continue from durable checkpoints saved by an earlier scan with the same target, credentials, rules, and scan settings.
-  -u, --username <username>                     Windows username for SMB/LDAP impersonation. Accepts user, domain\user, or user@domain.
-  -p, --password <password>                     Windows password for SMB/LDAP impersonation.
-  -H, --nt-hash <nt-hash>                       NT hash, :NT, LM:NT pair, or pwdump record for NTLMv2 SMB authentication. Targeted network scans only.
-  --nt-hash-env <variable>                      Read the NT hash from an environment variable instead of a command-line value.
-  -d, --domain <domain>                         Windows/AD domain for impersonation when --username is not already qualified.
-  -l, --local                                   Use the local machine account namespace instead of a domain account.
-  -k, --kerberos                                Require Kerberos for LDAP and SMB authentication and reject the default per-host NTLM fallback. Use DNS hostnames for service principals.
-  --dns-server <dns-server>                     Send A, AAAA, PTR, and AD SRV queries directly to this DNS server IP address.
-  -dc, --domain-controller <domain-controller>  Domain controller hostname or IP address to use for LDAP discovery if auto-discovery fails.
-  -?, -h, --help                                Show help and usage information
-```
-
-Add `--insecure` to skip server certificate validation for Sift's outbound HTTPS requests and Linux LDAPS domain discovery for that run. HTTPS requests include Microsoft 365 token requests, Slack, Atlassian, and HTTPS Ollama endpoints. SMB and any external browser used for Microsoft sign-in use their own connection settings. Prefer trusting your organization's issuing CA so certificate validation can stay enabled.
+Run `.\sift.exe <command> --help` for flags. The guides cover credentials, target selection, and examples. To replay JSON findings or filter them with a local LLM, see [Analyze](docs/scans/analyze.md).
 
 ## Benchmarks
 
@@ -125,123 +85,13 @@ Throughput is unlimited by default, as used above. Resource limits can be set ex
 .\sift.exe local --path C:\Shares --threads 8 --max-read-mib-per-second 32
 ```
 
-## How Do?
-In case you're wondering how to do the things, here are a few examples to get you started.
+## Common scan options
 
-Scan a specific computer:
-```powershell
-.\sift.exe network --device SRV01 --output srv01-findings.log
-```
+Add `--output findings.log` to save text findings, or `--output findings.json --output-format json` for machine-readable output. A new scan replaces the output file; `--resume` continues a matching scan and appends to it. Use the same target, credentials, rules, and output path when resuming.
 
-Scan only one folder within a share, including its descendants:
+`--enum-only` lists discovered roots without reading content. `--binary` extracts text from supported documents. `--rules <folder>` uses custom JSON rules. `--threads` and `--max-read-mib-per-second` limit filesystem scan load. `--llm-validate` uses a local Ollama model; normal scans do not require Ollama.
 
-```powershell
-.\sift.exe network -d "\\SRV01\Shared\Parent\資料" --output folder-findings.log
-```
-
-UNC folder targets retain the full path and use separate resume checkpoints from the share root and sibling folders.
-
-Scan a mixed list of subnets and hosts:
-
-```powershell
-.\sift.exe network --targets-file targets.txt --output findings.log
-```
-
-Example `targets.txt`:
-
-```text
-# Office networks and file servers
-10.20.30.0/24
-10.20.40.25
-SRV01
-fileserver.example.test  # a hostname can have an inline comment
-2001:db8::/120
-```
-
-Use one IPv4 address, IPv6 address, hostname, or CIDR per line. Blank lines, surrounding whitespace, optional quotes, and `#`, `;`, or `//` comments are accepted; inline comments must follow whitespace. UTF-8 and BOM-marked UTF-16 files are supported. Repeated hosts and overlapping ranges are deduplicated before discovery. IPv4 CIDRs omit network and broadcast addresses except for `/31` and `/32`; IPv6 CIDRs include every address. Hostname aliases that resolve to the same IP are not merged.
-
-`--target-file` and `-t` are aliases for `--targets-file`. Choose one of `--targets-file`, `--subnet`, or `--device`. The existing authentication, DNS, enumeration, binary, and resume options also work with target files. Files are validated before any network discovery; invalid entries report their filename and line number. Target files accept hosts and CIDRs; use `--device` for UNC share or folder paths. Files are limited to 8 MiB, 200,000 lines, and 65,536 expanded targets; oversized ranges fail before expansion. The same target expansion limit applies to `--subnet`.
-
-Scan all shares in a domain from an unmanaged device:
-```powershell
-.\sift.exe domain --username pentester --password '<password>' --domain contoso.com --domain-controller 10.0.0.10
-```
-
-On Linux, use the domain DNS server to discover a controller and resolve hosts:
-```bash
-./sift domain --username pentester --password '<password>' --domain contoso.com --dns-server 10.0.0.10
-```
-
-Scan a subnet with a local admin:
-```powershell
-.\sift.exe network --subnet 10.0.0.0/24 --username Administrator --password '<password>' --local --output findings.log
-```
-
-Scan a host with an NT hash:
-```powershell
-.\sift.exe network --device 10.0.0.25 --username Administrator --nt-hash '<32-character-nt-hash>' --local --output findings.log
-```
-
-Keep the hash out of command history and process arguments:
-```powershell
-$env:SIFT_NT_HASH = Read-Host 'NT hash' -MaskInput
-.\sift.exe network --device 10.0.0.25 --username Administrator --nt-hash-env SIFT_NT_HASH --local --output findings.log
-Remove-Item Env:SIFT_NT_HASH
-```
-
-Pass-the-hash uses explicit NTLMv2 and works for `network --device` and `network --subnet` scans on every supported platform. The `domain` command discovers computers through LDAP, so it still requires a password, Kerberos ticket, or the current Windows identity.
-
-On Linux, `network` supports explicit domain passwords, target-local passwords (`--local`), NT hashes, and a Kerberos ticket in a FILE credential cache. `domain` uses DNS SRV records to locate a controller and paged LDAP searches to find computers. With an explicit password, it normally binds over LDAPS on port 636; trust the controller certificate's issuing CA in the Linux trust store. With `--kerberos` or an existing ticket, it uses the system LDAP GSSAPI mechanism on port 389. Install the distribution's GSSAPI SASL module if that mechanism is missing (for example, `libsasl2-modules-gssapi-mit` on Debian-based systems). Set `KRB5CCNAME=FILE:/path/to/cache` for ticket-based SMB scans; the default FILE cache at `/tmp/krb5cc_<uid>` is also supported. Keep the scanner clock synchronized with the domain controllers for Kerberos.
-
-For Linux domain scans, supply the AD DNS domain with `--domain` or a qualified `--username`, or use a ticket whose realm identifies the domain. `--dns-server` can resolve controller SRV records and target hostnames without changing the system resolver. For LDAPS certificate errors, specify the FQDN on the certificate with `--domain-controller` and ensure the certificate is current and its issuing CA is trusted by the Linux system running Sift. Use `--insecure` as a temporary bypass. LDAPS still encrypts the connection, but Sift skips verification of the controller's identity.
-
-If an LDAPS proxy requires a TLS server name (SNI), specify its system-resolvable FQDN with `--domain-controller` and omit `--dns-server`. Connecting by IP can cause the proxy to reject the handshake before certificate validation.
-
-`--nt-hash` (`-H`) and `--nt-hash-env` accept these forms. Surrounding whitespace and optional quotes are trimmed; hexadecimal letters are case-insensitive.
-
-| Input | NT hash used |
-| --- | --- |
-| `NTHASH` | The supplied 32 hexadecimal characters |
-| `:NTHASH` | The hash after the leading colon |
-| `LMHASH:NTHASH` | The NT half of the pair |
-| `NT:NTHASH`, `NTLM:NTHASH`, `$NT$NTHASH` | The labelled NT hash |
-| `user:RID:LMHASH:NTHASH:::` | The fourth field of a pwdump/secretsdump record |
-
-Only the raw NT hash is used for authentication. The username and domain/local scope still come from `--username` and `--domain`/`--local`, including when a dump record is supplied. NetNTLM challenge/response captures and Kerberos keys cannot be used as NT hashes. Equivalent input formats keep the same credential resume identity.
-
-Supplying the hash through `--nt-hash` may retain it in shell history or process listings; use `--nt-hash-env` when that matters.
-
-Scan a local disk and then refine the results on another machine with a local LLM:
-```powershell
-.\sift.exe local --path C:\ --output findings.json --output-format json
-.\sift.exe analyze --input findings.json --llm-validate --ollama-model gemma4:31b --sensitive-only --output findings.log
-```
-
-
-Enable thinking when validating with Qwen:
-```powershell
-.\sift.exe analyze --input findings.json --llm-validate --ollama-model qwen3.8 --llm-think on --llm-timeout-seconds 120
-```
-
-Analyze results in a terminal without rescanning, translating to snafflers output style:
-```powershell
-.\sift.exe analyze --input findings.json --snaffler
-```
-
-Add `--verbose` to include owner and last edit in findings. CLI text shows the machine's local time and UTC offset; Snaffler-style timestamps also use local time. JSON uses `LastEditedAtLocal`; `analyze` can still read older results with `LastEditedAtUtc`. An unavailable last edit is shown as `Unknown` in CLI text and omitted from JSON.
-
-Continue a previous or incomplete scan:
-```powershell
-.\sift.exe local --path C:\ --resume
-.\sift.exe local --path C:\ --resume
-```
-Note: Use the same command and output path to continue the same scan; output is optional if you only need results in the terminal.
-
-SMB scans continue through readable folders when another folder's listing fails. Failed files and subtrees remain pending, block unsafe directory checkpoints, and report a partial result with exit code `3`. Each folder is attempted once per crawl; `--resume` retries pending work and skips unchanged files using size and server creation/write/change timestamps. Files without usable timestamps are inspected again. Older SMB directory checkpoints restart enumeration because they may have omitted unreadable subtrees.
-
-SMB scan connections, file opens/reads/closes and directory listings default to a two-minute deadline and honor scan cancellation. Set `--smb-timeout` on `network` or `domain`, for example `--smb-timeout 20s`, `--smb-timeout 2m` or `--smb-timeout 1h`. Values must be whole seconds, minutes or hours between 1 second and 1 hour; suffixes are case-insensitive and bare numbers mean seconds. The older `--smb-timeout-seconds` name remains an alias. This applies to the managed SMB transport used on Linux/macOS and for Windows Kerberos/NTLM scans; Windows native filesystem access with target-local password credentials uses operating-system timeouts. The setting limits individual operations, including their wait for call capacity; transient file opens can make up to four attempts with backoff. Changing the timeout preserves the resume scope.
-
-A timed-out session is actively disconnected so stuck calls can release capacity for subsequent files. Session cleanup avoids further SMB logoff/tree-disconnect requests to unresponsive peers. Its unfinished work stays pending for `--resume`, and remaining work continues. Late calls and cleanup are isolated and capped across shares so they cannot block the checkpoint barrier indefinitely or write into reused scan buffers. A shorter timeout can leave slow files or directory listings incomplete; they are retried by a later `--resume` run.
+`--insecure` skips certificate validation for Sift's outbound HTTPS requests and Linux LDAPS discovery for that run. Prefer trusting the issuing CA. See each [scan guide](#run-a-scan) for source-specific options and `.\sift.exe <command> --help` for the complete flag list.
 
 ## Scan sources
 
