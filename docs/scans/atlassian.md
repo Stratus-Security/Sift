@@ -43,19 +43,19 @@ export ATLASSIAN_API_TOKEN
 First, list the Jira projects and Confluence spaces the account can reach:
 
 ```powershell
-.\sift.exe atlassian --url https://example.atlassian.net --email you@example.com --enum-only
+.\sift.exe atlassian --url https://example.atlassian.net --email YOUR_EMAIL --enum-only
 ```
 
 Then scan their content. `--binary` extracts text from supported attached documents; JSON output can be replayed with [`analyze`](analyze.md).
 
 ```powershell
-.\sift.exe atlassian --url https://example.atlassian.net --email you@example.com --binary --output findings.json --output-format json
+.\sift.exe atlassian --url https://example.atlassian.net --email YOUR_EMAIL --binary --output findings.json --output-format json
 ```
 
 To narrow the scan, select projects or spaces and optionally filter Jira issues with JQL:
 
 ```powershell
-.\sift.exe atlassian --url https://example.atlassian.net --email you@example.com --project SEC --space ENG --jql 'status != Done' --binary --output findings.log
+.\sift.exe atlassian --url https://example.atlassian.net --email YOUR_EMAIL --project SEC --space ENG --jql 'status != Done' --binary --output findings.log
 ```
 
 `--project` filters Jira only; `--space` filters Confluence only. Specifying a Jira project **does not** exclude other accessible Confluence spaces. There is currently no Jira-only switch. Repeat either flag to select multiple projects or spaces. Omit both to scan everything the account can read.

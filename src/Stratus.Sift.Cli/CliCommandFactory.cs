@@ -683,7 +683,7 @@ internal static class CliCommandFactory
             AllowMultipleArgumentsPerToken = true
         };
         var common = CreateCommonScanOptions();
-        var command = new Command("atlassian", "Scan accessible Jira and Confluence content.\nExample: sift atlassian --url https://example.atlassian.net --email you@example.com --token YOUR_API_TOKEN")
+        var command = new Command("atlassian", "Scan accessible Jira and Confluence content.\nExample: sift atlassian --url https://example.atlassian.net --email YOUR_EMAIL --token YOUR_API_TOKEN")
         {
             urlOption, emailOption, cloudIdOption, tokenOption, projectOption, spaceOption, jqlOption,
             fullScanOption, common.Resume, configOption,
