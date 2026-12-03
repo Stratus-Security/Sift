@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -83,6 +84,7 @@ internal sealed class JiraDrive : IRemoteDrive
         var resume = GetResumeState(deltaToken);
         var scanStartedAt = resume.ScanStartedAt ?? DateTimeOffset.UtcNow;
         var previousUpdated = resume.Boundary;
+        var hasBoundary = DateTimeOffset.TryParse(previousUpdated, out var boundary);
         var nextPageToken = resume.NextPageToken;
         var newestUpdated = resume.NewestUpdated ?? previousUpdated;
 
@@ -103,7 +105,14 @@ internal sealed class JiraDrive : IRemoteDrive
             var root = document.RootElement;
             foreach (var issue in root.GetProperty("issues").EnumerateArray())
             {
-                newestUpdated = MaxIsoTimestamp(newestUpdated, GetString(issue.GetProperty("fields"), "updated"));
+                var issueUpdated = GetString(issue.GetProperty("fields"), "updated");
+                newestUpdated = MaxIsoTimestamp(newestUpdated, issueUpdated);
+                if (hasBoundary && DateTimeOffset.TryParse(issueUpdated, out var updated)
+                    && updated <= boundary)
+                {
+                    continue;
+                }
+
                 await EmitIssueAsync(issue, onChange, cancellationToken);
             }
 
@@ -235,7 +244,8 @@ internal sealed class JiraDrive : IRemoteDrive
 
         if (DateTimeOffset.TryParse(updatedTimestamp, out var updated))
         {
-            clauses.Add($"updated >= \"{updated.UtcDateTime:yyyy-MM-dd HH:mm}\"");
+            // Numeric JQL dates are UTC epoch milliseconds. Quoted dates use the Jira user's time zone.
+            clauses.Add($"updated >= {updated.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)}");
         }
 
         return string.Join(" AND ", clauses) + " ORDER BY updated DESC";

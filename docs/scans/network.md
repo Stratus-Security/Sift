@@ -67,7 +67,7 @@ Remove-Item Env:SIFT_NT_HASH
 | `--kerberos` | Require Kerberos and disable NTLM fallback; use DNS hostnames. |
 | `--smb-timeout 20s` | Bound individual SMB operations. |
 | `--threads 8 --max-read-mib-per-second 32` | Limit workers and aggregate read rate. |
-| `--resume` | Retry pending work with the same target, identity, rules, and output path. |
+| `--resume` | Retry pending work with the same target, identity, rules, and output path. Fails if no saved progress matches. |
 
 Failed files or folders remain pending and produce exit code `3` for an incomplete scan.
 

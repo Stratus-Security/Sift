@@ -87,7 +87,7 @@ Throughput is unlimited by default, as used above. Resource limits can be set ex
 
 ## Common scan options
 
-Add `--output findings.log` to save text findings, or `--output findings.json --output-format json` for machine-readable output. A new scan replaces the output file; `--resume` continues a matching scan and appends to it. Use the same target, credentials, rules, and output path when resuming.
+Add `--output findings.log` to save text findings, or `--output findings.json --output-format json` for machine-readable output. A new scan replaces the output file; `--resume` continues a matching scan and appends to it. Use the same target, credentials, rules, and output path when resuming. If no saved progress matches, `--resume` fails; omit it to start a full scan.
 
 `--enum-only` lists discovered roots without reading content. `--binary` extracts text from supported documents. `--rules <folder>` uses custom JSON rules. `--threads` and `--max-read-mib-per-second` limit filesystem scan load. `--llm-validate` uses a local Ollama model; normal scans do not require Ollama.
 

@@ -186,6 +186,49 @@ public class AtlassianConnectorTests
     }
 
     [Fact]
+    public async Task JiraResume_DoesNotEmitAnUnchangedIssueReturnedAtTheBoundary()
+    {
+        var jqlBodies = new List<string>();
+        const string issueResponse = """{"isLast":true,"issues":[{"id":"20000","key":"SEC-1","fields":{"summary":"Test","updated":"2020-07-02T00:00:00Z"}}]}""";
+        var handler = new DelegateHandler(async request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/rest/api/3/search/jql")
+            {
+                jqlBodies.Add(await request.Content!.ReadAsStringAsync());
+                return Json(issueResponse);
+            }
+
+            if (request.RequestUri.AbsolutePath == "/rest/api/3/issue/SEC-1/comment")
+            {
+                return Json("""{"comments":[],"total":0}""");
+            }
+
+            throw new InvalidOperationException(request.RequestUri.AbsolutePath);
+        });
+        var api = new AtlassianApiClient(new HttpClient(handler), new Uri("https://example.atlassian.net/"));
+        var drive = new JiraDrive(api, new Uri("https://example.atlassian.net/"), "1", "SEC", "Security", null, new Dictionary<string, string>(), "account-a");
+        var firstRunItems = new List<IRemoteFile>();
+        var token = await drive.ProcessChangesAsync(null, item =>
+        {
+            firstRunItems.Add(item);
+            return Task.CompletedTask;
+        });
+        var resumedItems = new List<IRemoteFile>();
+        await drive.ProcessChangesAsync(token, item =>
+        {
+            resumedItems.Add(item);
+            return Task.CompletedTask;
+        });
+
+        Assert.Single(firstRunItems);
+        Assert.Empty(resumedItems);
+        using var parsedToken = JsonDocument.Parse(token);
+        var updated = DateTimeOffset.Parse(parsedToken.RootElement.GetProperty("updated").GetString()!);
+        using var resumedRequest = JsonDocument.Parse(jqlBodies[1]);
+        Assert.Contains($"updated >= {updated.ToUnixTimeMilliseconds()}", resumedRequest.RootElement.GetProperty("jql").GetString());
+    }
+
+    [Fact]
     public async Task JiraScan_ResumesFromTheLastCompletedResultPage()
     {
         var requests = new List<string>();

@@ -1068,7 +1068,7 @@ internal static class CliCommandFactory
     {
         var option = new Option<bool>("--resume")
         {
-            Description = "Continue from durable checkpoints saved by an earlier scan with the same target, credentials, rules, and scan settings."
+            Description = "Continue matching saved progress with the same target, credentials, rules, and scan settings. Fails if nothing matches."
         };
         return option;
     }

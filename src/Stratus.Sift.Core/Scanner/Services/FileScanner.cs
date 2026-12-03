@@ -741,7 +741,9 @@ public partial class FileScanner : IScanner
         var temporaryPath = Path.Combine(
             Path.GetTempPath(),
             $"sift-zip-{Guid.NewGuid():N}.tmp");
-        FileStream destination;
+        FileStream? destination = null;
+        byte[]? buffer = null;
+        var returnedDestination = false;
         try
         {
             destination = new FileStream(
@@ -751,26 +753,15 @@ public partial class FileScanner : IScanner
                 System.IO.FileShare.None,
                 BufferSize,
                 FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning(
-                exception,
-                "ZIP archive {ArchivePath} could not be buffered safely and was not inspected.",
-                archivePath);
-            options.Diagnostics?.RecordFileSkipped();
-            return null;
-        }
-        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
-        long totalBytes = 0;
-        try
-        {
+            buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+            long totalBytes = 0;
             while (true)
             {
                 var bytesRead = await source.ReadAsync(buffer, cancellationToken);
                 if (bytesRead <= 0)
                 {
                     destination.Position = 0;
+                    returnedDestination = true;
                     return destination;
                 }
 
@@ -782,7 +773,6 @@ public partial class FileScanner : IScanner
                         archivePath,
                         maximumBytes);
                     options.Diagnostics?.RecordFileSkipped();
-                    await destination.DisposeAsync();
                     return null;
                 }
 
@@ -790,14 +780,8 @@ public partial class FileScanner : IScanner
                 totalBytes += bytesRead;
             }
         }
-        catch (OperationCanceledException)
-        {
-            await destination.DisposeAsync();
-            throw;
-        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            await destination.DisposeAsync();
             _logger.LogWarning(
                 exception,
                 "ZIP archive {ArchivePath} could not be buffered safely and was not inspected.",
@@ -807,7 +791,14 @@ public partial class FileScanner : IScanner
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            try
+            {
+                if (!returnedDestination && destination != null) await destination.DisposeAsync();
+            }
+            finally
+            {
+                if (buffer != null) ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
     }
 

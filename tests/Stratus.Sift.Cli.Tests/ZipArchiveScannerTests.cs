@@ -30,7 +30,9 @@ public sealed class ZipArchiveScannerTests : IDisposable
             => _entries.Add((logLevel, formatter(state, exception)));
     }
 
-    private sealed class NonSeekableStream(Stream inner) : Stream
+    private sealed class NonSeekableStream(
+        Stream inner,
+        Func<Memory<byte>, CancellationToken, ValueTask<int>>? readAsync = null) : Stream
     {
         public override bool CanRead => inner.CanRead;
         public override bool CanSeek => false;
@@ -46,7 +48,7 @@ public sealed class ZipArchiveScannerTests : IDisposable
         public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
         public override int Read(Span<byte> buffer) => inner.Read(buffer);
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-            => inner.ReadAsync(buffer, cancellationToken);
+            => readAsync?.Invoke(buffer, cancellationToken) ?? inner.ReadAsync(buffer, cancellationToken);
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
@@ -447,6 +449,30 @@ public sealed class ZipArchiveScannerTests : IDisposable
         var finding = Assert.Single(result.Issues);
         Assert.Equal("remote.zip!/secret.txt", finding.ResourcePath);
         Assert.DoesNotContain(logger.Entries, entry => entry.Level == LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task ScanStream_DisposesTemporaryBufferWhenRemoteReadThrows()
+    {
+        await using var zip = CreateZipStream(("secret.txt", "token=SIFT-ZIP-SECRET"));
+        var existing = Directory.GetFiles(Path.GetTempPath(), "sift-zip-*.tmp").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string[]? opened = null;
+        var reads = 0;
+        await using var source = new NonSeekableStream(zip, (buffer, cancellationToken) =>
+        {
+            if (reads++ == 0) return zip.ReadAsync(buffer, cancellationToken);
+            opened = Directory.GetFiles(Path.GetTempPath(), "sift-zip-*.tmp")
+                .Where(path => !existing.Contains(path)).ToArray();
+            throw new InvalidOperationException("Remote stream failed during ZIP buffering.");
+        });
+        var (plan, scanner, _) = CreateScanner();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scanner.ScanStreamAsync(
+            source, "remote.zip", plan, new ScanOptions { EnableZipArchives = true }));
+
+        Assert.NotNull(opened);
+        Assert.NotEmpty(opened);
+        Assert.All(opened, path => Assert.False(File.Exists(path), path));
     }
 
     [Fact]

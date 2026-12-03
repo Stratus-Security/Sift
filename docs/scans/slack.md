@@ -55,7 +55,7 @@ List accessible conversations, then scan their messages and attachments:
 | --- | --- |
 | `--channel general` | Select a channel by name or ID; repeat for more. |
 | `--enum-only` | List accessible conversations without scanning content. |
-| `--resume` | Continue with the same token, settings, and output path. |
+| `--resume` | Continue with the same token, settings, and output path. Fails if no saved progress matches. |
 
 For example, scan one channel:
 

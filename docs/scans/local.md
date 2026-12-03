@@ -25,7 +25,7 @@ Sift checks names and supported text content by default. Add `--binary` to extra
 | --- | --- |
 | `--rules C:\rules` | Use your JSON rule folder instead of bundled rules. |
 | `--threads 8 --max-read-mib-per-second 32` | Limit workers and aggregate read rate. |
-| `--resume` | Continue a run with the same path, rules, and output path. |
+| `--resume` | Continue a run with the same path, rules, and output path. Fails if no saved progress matches. |
 
 For example, continue the JSON scan above after an interruption:
 

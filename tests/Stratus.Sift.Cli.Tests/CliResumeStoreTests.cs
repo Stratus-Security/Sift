@@ -9,6 +9,35 @@ namespace Stratus.Sift.Cli.Tests;
 
 public sealed class CliResumeStoreTests
 {
+    [Fact]
+    public async Task HasDurableItems_IgnoresMissingAndEmptyJournals()
+    {
+        var directory = CreateTemporaryDirectory();
+        var store = CreateStore(directory);
+        try
+        {
+            Assert.False(store.HasDurableItems("same-scan"));
+            Assert.Empty(Directory.GetFiles(directory));
+            await using (var session = store.OpenSession("same-scan", resume: false))
+            {
+                Assert.False(store.HasDurableItems("same-scan"));
+                await session.MarkRemoteCompletedAsync("drive", "item", "/item", 42,
+                    _ => Task.CompletedTask, CancellationToken.None);
+                Assert.False(store.HasDurableItems("same-scan"));
+                await session.CommitAsync(_ => Task.CompletedTask, CancellationToken.None);
+                Assert.True(store.HasDurableItems("same-scan"));
+                await session.ClearAsync();
+                Assert.False(store.HasDurableItems("same-scan"));
+            }
+            await File.WriteAllTextAsync(Assert.Single(Directory.GetFiles(directory)), "invalid");
+            Assert.False(store.HasDurableItems("same-scan"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

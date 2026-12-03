@@ -53,10 +53,19 @@ internal sealed class CliResumeStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scope);
         Directory.CreateDirectory(_directoryPath);
-        var path = Path.Combine(_directoryPath, $"{CliResumeIdentity.Hash(scope)}.bin");
+        var path = GetJournalPath(scope);
         Cleanup(path);
         return CliResumeSession.Open(path, resume, _maxJournalBytes, _logger);
     }
+
+    public bool HasDurableItems(string scope)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scope);
+        return CliResumeSession.HasDurableItems(GetJournalPath(scope), _maxJournalBytes);
+    }
+
+    private string GetJournalPath(string scope)
+        => Path.Combine(_directoryPath, $"{CliResumeIdentity.Hash(scope)}.bin");
 
     private void Cleanup(string protectedPath)
     {
@@ -201,50 +210,73 @@ internal sealed class CliResumeSession : IAsyncDisposable
             FileShare.Read,
             bufferSize: 64 * 1024,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
-
-        var maxRecords = Math.Max(1, (maxJournalBytes - HeaderSize) / RecordSize);
-        ulong generation = 1;
-        if (stream.Length == 0)
-        {
-            WriteSnapshot(stream, completed, generation);
-        }
-        else if (!TryLoad(stream, completed, maxRecords, out generation, out var requiresRewrite))
-        {
-            logger.LogWarning("Resume checkpoint {Path} was invalid and has been reset.", path);
-            completed.Clear();
-            generation = 1;
-            WriteSnapshot(stream, completed, generation);
-        }
-        else if (requiresRewrite)
-        {
-            logger.LogWarning(
-                "Resume checkpoint {Path} used an older format or exceeded the configured size and has been compacted.",
-                path);
-            generation = 1;
-            WriteSnapshot(stream, completed, generation);
-        }
-        else
-        {
-            stream.SetLength(checked(HeaderSize + (completed.Count * RecordSize)));
-            stream.Position = stream.Length;
-        }
-
         try
         {
-            File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            logger.LogDebug(exception, "Could not update resume checkpoint access time for {Path}.", path);
-        }
+            var maxRecords = Math.Max(1, (maxJournalBytes - HeaderSize) / RecordSize);
+            ulong generation = 1;
+            if (stream.Length == 0)
+            {
+                WriteSnapshot(stream, completed, generation);
+            }
+            else if (!TryLoad(stream, completed, maxRecords, out generation, out var requiresRewrite))
+            {
+                logger.LogWarning("Resume checkpoint {Path} was invalid and has been reset.", path);
+                completed.Clear();
+                generation = 1;
+                WriteSnapshot(stream, completed, generation);
+            }
+            else if (requiresRewrite)
+            {
+                logger.LogWarning(
+                    "Resume checkpoint {Path} used an older format or exceeded the configured size and has been compacted.",
+                    path);
+                generation = 1;
+                WriteSnapshot(stream, completed, generation);
+            }
+            else
+            {
+                stream.SetLength(checked(HeaderSize + (completed.Count * RecordSize)));
+                stream.Position = stream.Length;
+            }
 
-        return new CliResumeSession(
-            stream,
-            completed,
-            completed.Count,
-            generation,
-            maxRecords,
-            logger);
+            try
+            {
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                logger.LogDebug(exception, "Could not update resume checkpoint access time for {Path}.", path);
+            }
+
+            return new CliResumeSession(
+                stream,
+                completed,
+                completed.Count,
+                generation,
+                maxRecords,
+                logger);
+        }
+        catch
+        {
+            try
+            {
+                stream.Dispose();
+            }
+            catch (Exception exception)
+            {
+                logger.LogDebug(exception, "Could not close failed resume checkpoint {Path}.", path);
+            }
+            throw;
+        }
+    }
+
+    internal static bool HasDurableItems(string path, long maxJournalBytes)
+    {
+        if (!File.Exists(path)) return false;
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, FileOptions.SequentialScan);
+        var completed = new HashSet<CliResumeFingerprint>();
+        var maxRecords = Math.Max(1, (maxJournalBytes - HeaderSize) / RecordSize);
+        return TryLoad(stream, completed, maxRecords, out _, out _) && completed.Count > 0;
     }
 
     public bool Contains(FileScanCandidate candidate)

@@ -141,10 +141,9 @@ internal static class CliScanRunner
             llmOptions,
             scanOptions);
 
-        var llmValidator = await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
         var remoteDriveScanner = session.Host.Services.GetRequiredService<RemoteDriveScanner>();
         display.SetTotalDrives(drives.Count);
-        display.SetPhase($"Scanning {connector.ProviderName}");
+        var journalKeys = new HashSet<string>(StringComparer.Ordinal);
 
         if (fullScan)
         {
@@ -152,20 +151,39 @@ internal static class CliScanRunner
         }
         else
         {
-            var resumedDrives = drives.Count(drive => !string.IsNullOrWhiteSpace(GetDeltaToken(checkpointStore, connectorScope, drive)));
-            if (resumedDrives > 0)
+            var checkpointCount = 0;
+            var journalCount = 0;
+            try
             {
-                display.WriteEvent(
-                    $"Resumed {connector.ProviderName} scan: continuing {resumedDrives:N0} of {drives.Count:N0} drive(s) from saved checkpoints. Drives without a completed checkpoint will restart from the beginning.",
-                    ConsoleColor.Cyan);
+                foreach (var drive in drives)
+                {
+                    var key = GetRemoteCheckpointKey(connectorScope, drive);
+                    if (!string.IsNullOrWhiteSpace(checkpointStore.GetRemoteDriveToken(key)))
+                    {
+                        checkpointCount++;
+                    }
+                    else if (resumeStore.HasDurableItems($"remote:{key}"))
+                    {
+                        journalCount++;
+                        journalKeys.Add(key);
+                    }
+                }
             }
-            else
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                display.WriteEvent(
-                    $"Resumed {connector.ProviderName} scan: no matching checkpoints were found, so all {drives.Count:N0} drive(s) will start from the beginning.",
-                    ConsoleColor.Cyan);
+                return FailMissingResume(display, $"could not read saved {connector.ProviderName} resume state: {GetErrorMessage(ex)}");
             }
+
+            if (checkpointCount + journalCount == 0)
+                return FailMissingResume(display, $"no saved checkpoint or completed items match this {connector.ProviderName} scan");
+
+            display.WriteEvent(
+                $"Resumed {connector.ProviderName} scan: {checkpointCount:N0} of {drives.Count:N0} drive(s) have source checkpoints; {journalCount:N0} have completed-item journals.",
+                ConsoleColor.Cyan);
         }
+
+        var llmValidator = await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
+        display.SetPhase($"Scanning {connector.ProviderName}");
 
         foreach (var drive in drives)
         {
@@ -181,6 +199,12 @@ internal static class CliScanRunner
                     checkpointStore.ClearRemoteDriveToken(checkpointKey);
                 }
                 var deltaToken = fullScan ? null : checkpointStore.GetRemoteDriveToken(checkpointKey);
+                if (!fullScan && string.IsNullOrWhiteSpace(deltaToken))
+                {
+                    display.WriteEvent(journalKeys.Contains(checkpointKey)
+                        ? $"Re-enumerating {drive.Name} from the beginning; completed items will be skipped."
+                        : $"Starting {drive.Name} from the beginning (no saved progress for this drive).", ConsoleColor.Cyan);
+                }
                 await using var resumeSession = resumeStore.OpenSession($"remote:{checkpointKey}", resume: !fullScan);
                 await ScanRemoteDriveAsync(
                     drive,
@@ -278,6 +302,21 @@ internal static class CliScanRunner
                 llmValidator = await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
             }
             display.SetPhase(enumerateOnly ? "Enumerating local filesystem" : "Scanning local filesystem");
+            if (!fullScan && !enumerateOnly)
+            {
+                var resumeScope = CliResumeIdentity.CreateFilesystemScope(
+                    target, target.Value, session.RuleFingerprint, includeBinary, llmOptions,
+                    credential, kerberos, dnsServer, ContentOptionsForScope(session, includeBinary));
+                try
+                {
+                    if (!resumeStore.HasDurableItems(resumeScope))
+                        return FailMissingResume(display, "no completed items match this local scan");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return FailMissingResume(display, $"could not read saved local resume state: {GetErrorMessage(ex)}");
+                }
+            }
             await using var resumeSession = enumerateOnly
                 ? null
                 : OpenFilesystemResumeSession(
@@ -425,6 +464,8 @@ internal static class CliScanRunner
 
         if (discovery.Drives.Count == 0)
         {
+            if (!fullScan && !enumerateOnly)
+                return FailMissingResume(display, "no discovered SMB share matches saved resume state");
             if (usesNtHash && ShouldFailPtHDiscovery(target, discovery))
             {
                 var message = target.Mode == FileSystemScanMode.Device
@@ -471,10 +512,31 @@ internal static class CliScanRunner
             return display.ErrorCount > 0 ? CliExitCodes.Partial : CliExitCodes.Success;
         }
         display.EndDiscovery();
-        llmValidator ??= await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
         var remoteDriveScanner = session.Host.Services.GetRequiredService<RemoteDriveScanner>();
         var checkpointStore = session.Host.Services.GetRequiredService<CliCheckpointStore>();
         var resumeStore = session.Host.Services.GetRequiredService<CliResumeStore>();
+        string CheckpointKey(IRemoteDrive drive)
+        {
+            var filesystemScope = CliResumeIdentity.CreateFilesystemScope(
+                target, drive.WebUrl, session.RuleFingerprint, scanOptions.EnableBinaryDocuments,
+                llmOptions, credential, strictKerberos: !allowNtlmFallback, dnsServer, scanOptions);
+            return $"filesystem-smb:{filesystemScope}:{drive.ConnectionId}";
+        }
+        if (!fullScan)
+        {
+            try
+            {
+                if (!discovery.Drives.Any(drive =>
+                    !string.IsNullOrWhiteSpace(checkpointStore.GetRemoteDriveToken(CheckpointKey(drive)))
+                    || resumeStore.HasDurableItems(CheckpointKey(drive))))
+                    return FailMissingResume(display, "no saved checkpoint or completed items match these SMB shares");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return FailMissingResume(display, $"could not read saved SMB resume state: {GetErrorMessage(ex)}");
+            }
+        }
+        llmValidator ??= await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
         display.SetTotalDrives(discovery.Drives.Count);
         display.SetPhase("Scanning SMB shares");
 
@@ -485,17 +547,7 @@ internal static class CliScanRunner
             display.ClearCurrentPath();
             try
             {
-                var filesystemScope = CliResumeIdentity.CreateFilesystemScope(
-                    target,
-                    drive.WebUrl,
-                    session.RuleFingerprint,
-                    scanOptions.EnableBinaryDocuments,
-                    llmOptions,
-                    credential,
-                    strictKerberos: !allowNtlmFallback,
-                    dnsServer,
-                    scanOptions);
-                var checkpointKey = $"filesystem-smb:{filesystemScope}:{drive.ConnectionId}";
+                var checkpointKey = CheckpointKey(drive);
                 if (fullScan)
                 {
                     checkpointStore.ClearRemoteDriveToken(checkpointKey);
@@ -615,6 +667,8 @@ internal static class CliScanRunner
 
             if (roots.Count == 0)
             {
+                if (!fullScan && !enumerateOnly)
+                    return FailMissingResume(display, "no discovered SMB share matches saved resume state");
                 display.WriteEvent("Warning: no accessible SMB shares were discovered for the requested target.", ConsoleColor.Yellow);
                 display.Complete(enumerateOnly ? "Network enumeration complete" : "Network crawl complete");
                 return display.ErrorCount > 0 ? CliExitCodes.Partial : CliExitCodes.Success;
@@ -640,6 +694,21 @@ internal static class CliScanRunner
                 return display.ErrorCount > 0 ? CliExitCodes.Partial : CliExitCodes.Success;
             }
             display.EndDiscovery();
+            string ResumeScope(string root) => CliResumeIdentity.CreateFilesystemScope(
+                target, root, session.RuleFingerprint, includeBinary, llmOptions, credential,
+                strictKerberos, dnsServer, scanOptions);
+            if (!fullScan)
+            {
+                try
+                {
+                    if (!roots.Any(root => resumeStore.HasDurableItems(ResumeScope(root))))
+                        return FailMissingResume(display, "no completed items match these SMB shares");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return FailMissingResume(display, $"could not read saved SMB resume state: {GetErrorMessage(ex)}");
+                }
+            }
             llmValidator ??= await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
             display.SetTotalDrives(roots.Count);
             display.SetPhase("Scanning SMB shares");
@@ -830,9 +899,12 @@ internal static class CliScanRunner
         }
     }
 
-    private static string? GetDeltaToken(CliCheckpointStore checkpointStore, string connectorScope, IRemoteDrive drive)
+    private static int FailMissingResume(CliProgressDisplay display, string reason)
     {
-        return checkpointStore.GetRemoteDriveToken(GetRemoteCheckpointKey(connectorScope, drive));
+        display.WriteEvent($"Error: {reason}. Run without --resume to start a full scan, or use the original target, account, rules, and scan options.", ConsoleColor.Red);
+        display.IncrementErrors();
+        display.Complete("Resume unavailable");
+        return CliExitCodes.Failed;
     }
 
     internal static bool IsRemoteItemCompleted(CliResumeSession resumeSession, IRemoteDrive drive, IRemoteFile item)
