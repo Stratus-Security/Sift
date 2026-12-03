@@ -71,6 +71,10 @@ Non-Native-AOT builds also offer interactive user access without installing an a
 
 Release binaries are Native AOT and require a token.
 
+### Resume
+
+Repeat the scan command with `--resume`. Each conversation keeps its history and reply position plus the latest message time; Sift finishes pending pages or threads, then scans new or edited messages. A page not durably saved may be read again. With bundled rules, an updated binary may not match saved progress.
+
 ## Troubleshooting
 
 - **No channels appear:** Check the workspace, token, scopes, and conversation membership. Use `--enum-only` to see what the token can list.

@@ -71,6 +71,10 @@ Remove-Item Env:SIFT_NT_HASH
 
 Failed files or folders remain pending and produce exit code `3` for an incomplete scan.
 
+### Resume
+
+Repeat the scan command with `--resume`. Sift rediscovers shares, continues saved share positions where available, and retries unfinished work. On a repeated walk, completed files with matching size and timestamps are skipped. With bundled rules, an updated binary may not match saved progress.
+
 ## Troubleshooting
 
 - **The command rejects the target:** Provide exactly one target option. Use `--device` for UNC paths; `--subnet` accepts IPv4 only.

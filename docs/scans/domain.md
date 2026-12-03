@@ -47,6 +47,10 @@ Password-based Linux discovery uses LDAPS. Trust the controller certificate's is
 
 Failed files or folders remain pending and produce exit code `3` for an incomplete scan. `--nt-hash` is available for targeted [network scans](network.md), not AD discovery.
 
+### Resume
+
+Repeat the scan command with `--resume`. Sift rediscovers AD computers and shares, continues saved share positions where available, and retries unfinished work. On a repeated walk, completed files with matching size and timestamps are skipped. With bundled rules, an updated binary may not match saved progress.
+
 ## Troubleshooting
 
 - **No computers or shares appear:** Check the domain, DNS, AD identity, and `--enum-only` output. On Windows, `--dns-server` also requires `--domain-controller`.

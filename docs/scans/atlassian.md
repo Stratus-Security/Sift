@@ -70,6 +70,10 @@ To narrow the scan, select projects or spaces and optionally filter Jira issues 
 
 After the run, clear the token from the terminal session: `Remove-Item Env:ATLASSIAN_API_TOKEN` in PowerShell or `unset ATLASSIAN_API_TOKEN` in Bash. You can also set `ATLASSIAN_URL` and `ATLASSIAN_EMAIL` instead of passing `--url` and `--email`.
 
+### Resume
+
+Repeat the scan command with `--resume`. Jira saves an update time and search page per project; Confluence saves update times and page or blog positions per space. Unfinished pages may replay, while completed items are skipped. With bundled rules, an updated binary may not match saved progress.
+
 ## Existing OAuth access token
 
 If you already have an Atlassian [OAuth 2.0 (3LO) access token](https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/), set it as `ATLASSIAN_API_TOKEN` and **omit `--email`**. Sift discovers the site's Cloud ID from the token; supply `--cloud-id` if discovery fails. The token must grant access to the chosen site and APIs.
