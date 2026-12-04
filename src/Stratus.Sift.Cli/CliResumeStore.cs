@@ -74,6 +74,18 @@ internal sealed class CliResumeStore
         => Directory.Exists(_directoryPath) && Directory.EnumerateFiles(_directoryPath, "*.bin")
             .Any(path => !indexedHashes.Contains(Path.GetFileNameWithoutExtension(path)));
 
+    internal string GetReportPath(string id)
+    {
+        if (id.Length != 8 || !id.All(Uri.IsHexDigit)) throw new ArgumentException("Invalid saved scan ID.", nameof(id));
+        return Path.Combine(Path.GetFullPath(_directoryPath), $"scan-{id}.json");
+    }
+
+    internal bool IsStatePath(string path)
+    {
+        var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_directoryPath)) + Path.DirectorySeparatorChar;
+        return path.StartsWith(directory, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    }
+
     private string GetJournalPath(string scope)
         => Path.Combine(_directoryPath, $"{CliResumeIdentity.Hash(scope)}.bin");
 
@@ -715,8 +727,16 @@ internal static class CliResumeIdentity
     }
 
     internal static IReadOnlyList<(string Fingerprint, string? Release)> GetCompatibleRuleFingerprints(
-        string providerName, string? rulesPath, string currentFingerprint)
+        string providerName, string? rulesPath, string currentFingerprint, bool includeLegacyCandidates = false)
     {
+        if (includeLegacyCandidates)
+        {
+            var candidates = new List<(string, string?)> { (currentFingerprint, null) };
+            if (currentFingerprint != BundledRulesFromLegacyReleases) candidates.Add((BundledRulesFromLegacyReleases, null));
+            candidates.Add((WindowsRelease0172RuleFingerprint, "v0.1.72"));
+            candidates.Add((WindowsRelease0168RuleFingerprint, "v0.1.68"));
+            return candidates;
+        }
         if (!providerName.Equals(Stratus.Sift.Core.CommonConstants.ConnectorProviders.Atlassian, StringComparison.OrdinalIgnoreCase)
             || !string.IsNullOrWhiteSpace(rulesPath)
             || currentFingerprint != BundledRulesFromLegacyReleases)
@@ -730,6 +750,9 @@ internal static class CliResumeIdentity
             (WindowsRelease0168RuleFingerprint, "v0.1.68")
         ];
     }
+
+    internal static bool RulesMatch(string saved, string current) => saved == current
+        || (current == BundledRulesFromLegacyReleases && saved is WindowsRelease0172RuleFingerprint or WindowsRelease0168RuleFingerprint);
 
     internal static string CreateFilesystemScope(
         FileSystemScanTarget target,

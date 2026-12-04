@@ -33,4 +33,18 @@ internal static class CliContentOptions
         options.MaxBinaryDocumentBytes.ToString(CultureInfo.InvariantCulture), options.MaxExtractedCharacters.ToString(CultureInfo.InvariantCulture),
         options.EnableOcr, options.TesseractPath, options.OcrLanguage, options.OcrTimeoutSeconds, options.MaxOcrPages,
         options.MaxEmbeddedDocumentDepth, options.IncludeDocumentHistory);
+
+    internal static Dictionary<string, string> Capture(ScanOptions options) => new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["MaxDocumentMiB"] = (options.MaxBinaryDocumentBytes / (1024 * 1024)).ToString(CultureInfo.InvariantCulture),
+        ["MaxExtractedCharacters"] = options.MaxExtractedCharacters.ToString(CultureInfo.InvariantCulture),
+        ["EnableOcr"] = options.EnableOcr.ToString(),
+        ["ScanExternalFiles"] = options.ScanExternalFiles.ToString(),
+        ["TesseractPath"] = options.TesseractPath,
+        ["OcrLanguage"] = options.OcrLanguage,
+        ["OcrTimeoutSeconds"] = options.OcrTimeoutSeconds.ToString(CultureInfo.InvariantCulture),
+        ["MaxOcrPages"] = options.MaxOcrPages.ToString(CultureInfo.InvariantCulture),
+        ["MaxEmbeddedDocumentDepth"] = options.MaxEmbeddedDocumentDepth.ToString(CultureInfo.InvariantCulture),
+        ["IncludeDocumentHistory"] = options.IncludeDocumentHistory.ToString(),
+    };
 }

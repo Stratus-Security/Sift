@@ -17,7 +17,11 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
     private readonly CliOutputStyle _style;
     private readonly bool _verbose;
     private readonly bool _showBanner;
-    private readonly CliOutputCapture? _outputCapture;
+    private CliOutputCapture? _outputCapture;
+    private CliOutputCapture? _savedOutput;
+    private Action<bool>? _finishSavedScan;
+    private CliJsonOutputDocument? _previousOutput;
+    private List<(string? Kind, string[] Lines)>? _pendingOutput;
     private readonly CliSnafflerFormatter _snafflerFormatter = new();
     private readonly TimeSpan _statusRefreshInterval = TimeSpan.FromSeconds(1);
     private readonly TimeSpan _clockRefreshInterval = TimeSpan.FromSeconds(5);
@@ -50,12 +54,14 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
     public CliProgressDisplay(
         string title,
         CliOutputOptions? outputOptions = null,
-        bool showBanner = false)
+        bool showBanner = false,
+        bool deferOutput = false)
     {
         _title = title;
         _style = outputOptions?.Style ?? CliOutputStyle.Default;
         _verbose = outputOptions?.Verbose ?? false;
         _showBanner = showBanner;
+        if (deferOutput) _pendingOutput = [];
         if (!string.IsNullOrWhiteSpace(outputOptions?.Path))
         {
             _outputCapture = new CliOutputCapture(
@@ -119,8 +125,8 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
             }
             else
             {
-                _outputCapture?.RecordEvent("warning", message);
-                _outputCapture?.RecordCliLines($"Warning: {message}");
+                CaptureEvent("warning", message);
+                CaptureLines($"Warning: {message}");
                 if (_discoveryWarnings == 9)
                     WriteEvent("Additional discovery warnings are suppressed on the console; use --output to retain their details.", ConsoleColor.Yellow);
             }
@@ -239,10 +245,46 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
 
     public long ErrorCount => Interlocked.Read(ref _errors);
 
-    public Task FlushOutputCheckpointAsync(CancellationToken cancellationToken = default)
+    internal void AttachSavedOutput(string path, CliOutputOptions? options, CliJsonOutputDocument? seed,
+        bool preserveOriginal, Action<bool> finished)
     {
-        return _outputCapture?.FlushCheckpointAsync(CreateOutputSummary(), cancellationToken)
-            ?? Task.CompletedTask;
+        lock (ConsoleLock)
+        {
+            _savedOutput = new CliOutputCapture(path, CliOutputFormat.Json, _style, _title, verbose: _verbose, seed: seed, privateFile: true);
+            if (options?.Path is { } destination)
+                _outputCapture = new CliOutputCapture(destination, options.Format, _style, _title,
+                    append: preserveOriginal && options.Format == CliOutputFormat.Cli, verbose: _verbose, seed: seed);
+            _previousOutput = seed;
+            _finishSavedScan = finished;
+            var pending = _pendingOutput;
+            _pendingOutput = null;
+            if (pending is null) return;
+            foreach (var (kind, lines) in pending)
+            {
+                if (kind is null) CaptureLines(lines);
+                else CaptureEvent(kind, lines[0]);
+            }
+        }
+    }
+
+    private void CaptureEvent(string kind, string message)
+    {
+        if (_pendingOutput is { } pending) pending.Add((kind, [message]));
+        _outputCapture?.RecordEvent(kind, message);
+        _savedOutput?.RecordEvent(kind, message);
+    }
+
+    private void CaptureLines(params string[] lines)
+    {
+        if (_pendingOutput is { } pending) pending.Add((null, lines));
+        _outputCapture?.RecordCliLines(lines);
+    }
+
+    public async Task FlushOutputCheckpointAsync(CancellationToken cancellationToken = default)
+    {
+        var summary = CreateOutputSummary();
+        if (_savedOutput is not null) await _savedOutput.FlushCheckpointAsync(summary, cancellationToken);
+        if (_outputCapture is not null) await _outputCapture.FlushCheckpointAsync(summary, cancellationToken);
     }
 
     public void WriteDiscoveryRoot(string noun, string path, string? exposure, string access = "R")
@@ -282,6 +324,7 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
                 ? null
                 : CliFindingFormatter.FormatFindingEvidence(finding, resourcePath);
             _outputCapture?.RecordFinding(finding, resourcePath, evidence);
+            _savedOutput?.RecordFinding(finding, resourcePath, evidence);
             WriteRenderedLine(_snafflerFormatter.FormatFinding(finding, resourcePath, context, verbose: _verbose), "finding");
             return;
         }
@@ -326,6 +369,7 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
         }
 
         _outputCapture?.RecordFinding(finding, resourcePath, evidenceText);
+        _savedOutput?.RecordFinding(finding, resourcePath, evidenceText);
         lock (ConsoleLock)
         {
             ClearStatusLineUnsafe();
@@ -341,8 +385,8 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
                 }
             }
 
-            _outputCapture?.RecordCliLines(lines);
-            _outputCapture?.RecordEvent("finding", lines[0]);
+            CaptureLines(lines);
+            CaptureEvent("finding", lines[0]);
             RenderStatusLineUnsafe();
         }
     }
@@ -366,8 +410,8 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
                 var line = _snafflerFormatter.FormatInfo("Snaffler out.");
                 ClearStatusLineUnsafe();
                 CliConsoleFormat.WriteStyledLine(line.Segments);
-                _outputCapture?.RecordCliLines(line.PlainText);
-                _outputCapture?.RecordEvent("info", line.PlainText);
+                CaptureLines(line.PlainText);
+                CaptureEvent("info", line.PlainText);
                 return;
             }
 
@@ -385,7 +429,7 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
                 var discoverySummary = FormatDiscoverySummary(discovery);
                 summaryLines.Add(discoverySummary);
                 WritePlainLineUnsafe(discoverySummary);
-                _outputCapture?.RecordEvent("discovery", discoverySummary);
+                CaptureEvent("discovery", discoverySummary);
             }
             if (!_discoveryActive && Interlocked.Read(ref _filesDiscovered) > 0)
             {
@@ -406,8 +450,19 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
                 WriteStyledLineUnsafe(summaryLines[^1], ConsoleColor.Yellow);
             }
 
-            _outputCapture?.RecordCliLines(string.Empty);
-            _outputCapture?.RecordCliLines(summaryLines.ToArray());
+            CaptureLines(string.Empty);
+            if (_previousOutput is { } previous && !_discoveryActive)
+            {
+                var summary = CreateOutputSummary();
+                CaptureLines(summaryTitle,
+                    $"Elapsed: {previous.Elapsed + summary.Elapsed:hh\\:mm\\:ss}",
+                    $"Files discovered: {previous.FilesDiscovered + summary.FilesDiscovered:N0}",
+                    $"Files scanned: {previous.FilesScanned + summary.FilesScanned:N0}",
+                    $"Findings: {previous.Findings + summary.Findings:N0}",
+                    $"Errors: {previous.Errors + summary.Errors:N0}");
+                return;
+            }
+            CaptureLines(summaryLines.ToArray());
         }
     }
 
@@ -465,10 +520,15 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
         _timer?.Dispose();
         _renderCts?.Dispose();
 
-        if (_outputCapture != null)
+        try
         {
-            await _outputCapture.WriteAsync(CreateOutputSummary());
+            if (_outputCapture != null) await _outputCapture.WriteAsync(CreateOutputSummary());
         }
+        finally
+        {
+            if (_savedOutput != null) await _savedOutput.WriteAsync(CreateOutputSummary());
+        }
+        _finishSavedScan?.Invoke(_completed && ErrorCount == 0);
     }
 
     private CliOutputCapture.CliOutputSummary CreateOutputSummary() => new(
@@ -488,15 +548,15 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
                 foreach (var bannerLine in _snafflerFormatter.GetBanner())
                 {
                     WriteStyledLineUnsafe(bannerLine.Text, bannerLine.Color);
-                    _outputCapture?.RecordCliLines(bannerLine.Text);
+                    CaptureLines(bannerLine.Text);
                 }
 
                 WritePlainLineUnsafe(string.Empty);
-                _outputCapture?.RecordCliLines(string.Empty);
+                CaptureLines(string.Empty);
                 var titleLine = _snafflerFormatter.FormatInfo(_title);
                 CliConsoleFormat.WriteStyledLine(titleLine.Segments);
-                _outputCapture?.RecordCliLines(titleLine.PlainText);
-                _outputCapture?.RecordEvent("header", titleLine.PlainText);
+                CaptureLines(titleLine.PlainText);
+                CaptureEvent("header", titleLine.PlainText);
                 return;
             }
 
@@ -510,8 +570,8 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
                 WritePlainLineUnsafe(string.Empty);
             }
             WriteStyledLineUnsafe(_title, ConsoleColor.Cyan);
-            _outputCapture?.RecordCliLines(_title);
-            _outputCapture?.RecordEvent("header", _title);
+            CaptureLines(_title);
+            CaptureEvent("header", _title);
         }
     }
 
@@ -577,8 +637,8 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
                 }
             }
 
-            _outputCapture?.RecordCliLines(lines);
-            _outputCapture?.RecordEvent(ColorToEventKind(color), lines[0]);
+            CaptureLines(lines);
+            CaptureEvent(ColorToEventKind(color), lines[0]);
             RenderStatusLineUnsafe();
         }
     }
@@ -596,8 +656,8 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
         {
             ClearStatusLineUnsafe();
             CliConsoleFormat.WriteStyledLine(line.Segments);
-            _outputCapture?.RecordCliLines(line.PlainText);
-            _outputCapture?.RecordEvent(eventKind, line.PlainText);
+            CaptureLines(line.PlainText);
+            CaptureEvent(eventKind, line.PlainText);
             if (_style == CliOutputStyle.Default)
             {
                 RenderStatusLineUnsafe();

@@ -16,6 +16,7 @@ namespace Stratus.Sift.Cli;
 [JsonSerializable(typeof(CliOutputEventRecord))]
 [JsonSerializable(typeof(CliOutputFindingRecord))]
 [JsonSerializable(typeof(CliCheckpointState))]
+[JsonSerializable(typeof(CliSavedScanSettings))]
 [JsonSerializable(typeof(CliScanDiagnosticsDocument))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(long))]

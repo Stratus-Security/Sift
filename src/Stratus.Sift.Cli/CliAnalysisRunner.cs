@@ -139,7 +139,8 @@ internal static class CliAnalysisRunner
         }
     }
 
-    internal static async Task<CliJsonOutputDocument> LoadAsync(string inputPath, CancellationToken cancellationToken = default)
+    internal static async Task<CliJsonOutputDocument> LoadAsync(string inputPath, CancellationToken cancellationToken = default,
+        bool allowEmptyTextReport = false)
     {
         if (!File.Exists(inputPath))
         {
@@ -158,7 +159,7 @@ internal static class CliAnalysisRunner
             return jsonDocument;
         }
 
-        if (TryParseDefaultCliDocument(content, inferredTitle, out var defaultDocument) && defaultDocument != null)
+        if (TryParseDefaultCliDocument(content, inferredTitle, out var defaultDocument, allowEmptyTextReport) && defaultDocument != null)
         {
             return defaultDocument;
         }
@@ -252,14 +253,13 @@ internal static class CliAnalysisRunner
         }
     }
 
-    private static bool TryParseDefaultCliDocument(string content, string inferredTitle, out CliJsonOutputDocument? document)
+    private static bool TryParseDefaultCliDocument(string content, string inferredTitle, out CliJsonOutputDocument? document,
+        bool allowEmptyTextReport)
     {
         document = null;
         var lines = SplitLines(content);
-        if (!lines.Any(static line => line.StartsWith("Finding: ", StringComparison.Ordinal)))
-        {
-            return false;
-        }
+        var emptyReport = allowEmptyTextReport && lines.Any(line => line.StartsWith("Files scanned: ", StringComparison.Ordinal))
+            && lines.Any(line => line.Trim().Equals("Findings: 0", StringComparison.Ordinal));
 
         var findings = new List<CliOutputFindingRecord>();
         for (var index = 0; index < lines.Count; index++)
@@ -318,7 +318,7 @@ internal static class CliAnalysisRunner
             findings.Add(finding);
         }
 
-        if (findings.Count == 0)
+        if (findings.Count == 0 && !emptyReport)
         {
             return false;
         }

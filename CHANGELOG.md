@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Saved scan resume
+
+- Add `sift resume` and `sift resume --list` to reopen saved scans by short ID, restore scan settings, and export earlier and new findings together. Continue with changed rules after confirmation, or register matching legacy checkpoints using the original command with `--resume`.
+
 ### SMB scan stalls
 
 - Prefer `--smb-timeout` with durations such as `20s`, `2m` and `1h`, while retaining bare seconds and the `--smb-timeout-seconds` alias. Keep the default, bounds and resume identity unchanged.

@@ -18,6 +18,7 @@ internal sealed class SlackBrowserConnector(bool insecure = false) : IConnector,
     private string _workspaceId = string.Empty;
     private string _workspaceName = "Slack";
     private string _workspaceUrl = "https://app.slack.com";
+    internal string WorkspaceName => _workspaceName;
 
     public string ProviderName => CommonConstants.ConnectorProviders.Slack;
     public string CheckpointScope => _session?.CheckpointScope

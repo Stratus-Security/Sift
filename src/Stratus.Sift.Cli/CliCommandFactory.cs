@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 using Stratus.Sift.Core;
 using Stratus.Sift.Core.Enums;
 
@@ -23,8 +24,122 @@ internal static class CliCommandFactory
         rootCommand.Add(CreateMicrosoft365Command(insecureOption));
         rootCommand.Add(CreateSlackCommand(insecureOption));
         rootCommand.Add(CreateAtlassianCommand(insecureOption));
+        rootCommand.Add(CreateSavedResumeCommand(insecureOption));
         rootCommand.Add(CreateAnalyzeCommand(insecureOption));
         return rootCommand;
+    }
+
+    private static Command CreateSavedResumeCommand(Option<bool> insecureOption)
+    {
+        var id = new Argument<string?>("id") { Arity = ArgumentArity.ZeroOrOne, Description = "Scan ID from sift resume --list, for example atlassian-1." };
+        var list = new Option<bool>("--list") { Description = "List saved scans and available progress." };
+        var output = new Option<string>("--output") { Description = "Write the full report to a new path." };
+        var format = new Option<string>("--output-format") { Description = "Report format: cli or json. Defaults to the saved format." };
+        var rules = new Option<string>("--rules") { Description = "Use rules from this directory for the remaining work." };
+        var acceptRules = new Option<bool>("--accept-rule-change") { Description = "Continue with changed rules and keep earlier findings." };
+        var acceptIncomplete = new Option<bool>("--accept-incomplete-report") { Description = "Continue a legacy scan when earlier findings could not be recovered." };
+        var command = new Command("resume", "Continue a saved scan. Run sift resume --list to see scan IDs.")
+        {
+            id, list, output, format, rules, acceptRules, acceptIncomplete
+        };
+        command.Validators.Add(result =>
+        {
+            var value = result.GetValue(format);
+            if (value != null && !IsValidOutputFormat(value)) result.AddError("--output-format must be cli or json.");
+            if (result.GetValue(list) && (result.GetValue(id) != null || result.GetValue(output) != null
+                || value != null || result.GetValue(rules) != null || result.GetValue(acceptRules) || result.GetValue(acceptIncomplete)))
+                result.AddError("Use --list by itself to show saved scans.");
+        });
+        command.SetAction((result, cancellationToken) => ExecuteAsync(async () =>
+        {
+            using var host = Program.CreateHost();
+            var store = host.Services.GetRequiredService<CliCheckpointStore>();
+            var journals = host.Services.GetRequiredService<CliResumeStore>();
+            var scans = store.GetSavedScans().OrderByDescending(scan => scan.UpdatedAtUtc).ToArray();
+            bool HasProgress(CliSavedSource source) => source.Token is { } token && store.GetRemoteDriveToken(token) is { Length: > 0 }
+                || journals.HasDurableItems(source.Journal);
+            var entries = scans.Select(scan => (Scan: scan, Progress: scan.Sources.Values.Count(HasProgress))).ToArray();
+            void PrintList(IEnumerable<(CliSavedScan Scan, int Progress)> rows)
+            {
+                foreach (var (scan, progress) in rows)
+                {
+                    var status = progress == 0 ? "no progress" : scan.Complete ? "complete" : "unfinished";
+                    var target = (scan.Label ?? scan.Settings.Target).ReplaceLineEndings(" ");
+                    Console.WriteLine($"{scan.DisplayId}  {target}  {status}  {progress}/{scan.Sources.Count} sources saved  {scan.UpdatedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm zzz}");
+                    if (scan.Settings.Output?.Path is { } path)
+                        Console.WriteLine($"{new string(' ', scan.DisplayId.Length + 2)}Output: {path.ReplaceLineEndings(" ")}");
+                }
+            }
+            if (result.GetValue(list))
+            {
+                if (scans.Length == 0) Console.WriteLine("No saved scans with IDs.");
+                PrintList(entries);
+                if (store.HasLegacyProgress || journals.HasUnindexedJournals(store.GetIndexedJournalHashes()))
+                    Console.WriteLine("Legacy checkpoints may be available. Repeat the original scan command with --resume to register them.");
+                return CliExitCodes.Success;
+            }
+
+            var requestedId = result.GetValue(id);
+            if (requestedId is null)
+            {
+                var choices = entries.Where(entry => entry.Progress > 0 && !entry.Scan.Complete).ToArray();
+                if (choices.Length == 0) choices = entries.Where(entry => entry.Progress > 0).ToArray();
+                if (choices.Length == 0)
+                    throw new InvalidOperationException("No saved scan has resumable progress. For a legacy checkpoint, repeat the original scan command with --resume. Run sift resume --list to see saved scans.");
+                if (choices.Length == 1) requestedId = choices[0].Scan.DisplayId;
+                else
+                {
+                    PrintList(choices);
+                    if (Console.IsInputRedirected || Console.IsOutputRedirected)
+                        throw new InvalidOperationException("Several scans can be resumed. Run sift resume <id> to select one.");
+                    Console.Write("Scan ID to resume (Enter to cancel): ");
+                    requestedId = (await Console.In.ReadLineAsync(cancellationToken))?.Trim();
+                    if (string.IsNullOrWhiteSpace(requestedId)) return CliExitCodes.Cancelled;
+                }
+            }
+            var saved = scans.FirstOrDefault(scan => scan.DisplayId.Equals(requestedId, StringComparison.OrdinalIgnoreCase)
+                || scan.Id.Equals(requestedId, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"No saved scan has ID '{requestedId}'. Run sift resume --list.");
+            var settings = saved.Settings;
+            var destination = result.GetValue(output) is { } newPath ? Path.GetFullPath(newPath) : settings.Output?.Path;
+            var outputOptions = settings.Output ?? new CliOutputOptions(null, CliOutputFormat.Cli, CliOutputStyle.Default);
+            if (result.GetValue(format) is { } newFormat)
+            {
+                if (destination is null) throw new InvalidOperationException("Supply --output with --output-format.");
+                if (result.GetValue(output) is null && outputOptions.Format != Enum.Parse<CliOutputFormat>(newFormat, ignoreCase: true))
+                    throw new InvalidOperationException("Supply a new --output path when changing the report format.");
+                outputOptions = outputOptions with { Format = Enum.Parse<CliOutputFormat>(newFormat, ignoreCase: true) };
+            }
+            outputOptions = outputOptions with { Path = destination };
+            var rulesPath = result.GetValue(rules) ?? settings.Rules;
+            var insecure = result.GetResult(insecureOption) is { Implicit: false } ? result.GetValue(insecureOption) : settings.Insecure;
+            var allowRules = result.GetValue(acceptRules);
+            var allowIncomplete = result.GetValue(acceptIncomplete);
+            if (settings.Mode is { } mode)
+            {
+                using var credential = settings.RestoreFilesystemCredential();
+                var target = new FileSystemScanTarget(mode, settings.Target)
+                {
+                    TargetList = mode == FileSystemScanMode.TargetsFile ? new NetworkTargetFile(settings.Target, settings.Hosts ?? []) : null
+                };
+                return await CliScanRunner.RunScanAsync(target, settings.Binary, rulesPath, enumerateOnly: false,
+                    credential, settings.Llm, outputOptions, settings.Performance, settings.Kerberos,
+                    settings.DnsServer is { } dns ? IPAddress.Parse(dns) : null, fullScan: false,
+                    cancellationToken, settings.ShowBanner, insecure, trackScan: true, saved, allowRules, allowIncomplete);
+            }
+            var config = settings.RestoreConnectorConfig();
+#if SIFT_NATIVE_AOT
+            if (settings.Browser) throw new InvalidOperationException("This Slack scan requires browser authentication. Resume it using a Sift build with browser support.");
+            Stratus.Sift.Connectors.Interfaces.IConnector? browserConnector = null;
+#else
+            await using var browserConnector = settings.Browser ? new SlackBrowserConnector(insecure) : null;
+#endif
+            return await CliScanRunner.RunConnectorScanAsync(settings.Type, config, settings.Binary, enumerateOnly: false,
+                rulesPath, settings.Llm, outputOptions, connectorOverride: browserConnector, fullScan: false,
+                cancellationToken, settings.ShowBanner, insecure, trackScan: true, savedScan: saved,
+                acceptRuleChange: allowRules, acceptIncompleteReport: allowIncomplete, browser: settings.Browser);
+        }, cancellationToken));
+        return command;
     }
 
     private static Command CreateAnalyzeCommand(Option<bool> insecureOption)
@@ -181,7 +296,9 @@ internal static class CliCommandFactory
                 fullScan: !result.GetValue(commonOptions.Resume),
                 cancellationToken: cancellationToken,
                 showBanner: !result.GetValue(commonOptions.NoBanner),
-                insecure: result.GetValue(insecureOption)), cancellationToken);
+                insecure: result.GetValue(insecureOption), trackScan: true,
+                acceptRuleChange: result.GetValue<bool>("--accept-rule-change"),
+                acceptIncompleteReport: result.GetValue<bool>("--accept-incomplete-report")), cancellationToken);
         });
 
         return command;
@@ -291,7 +408,9 @@ internal static class CliCommandFactory
                 fullScan: !result.GetValue(commonOptions.Resume),
                 cancellationToken: cancellationToken,
                 showBanner: !result.GetValue(commonOptions.NoBanner),
-                insecure: result.GetValue(insecureOption)), cancellationToken);
+                insecure: result.GetValue(insecureOption), trackScan: true,
+                acceptRuleChange: result.GetValue<bool>("--accept-rule-change"),
+                acceptIncompleteReport: result.GetValue<bool>("--accept-incomplete-report")), cancellationToken);
         });
 
         return command;
@@ -426,7 +545,10 @@ internal static class CliCommandFactory
                 fullScan: !result.GetValue(commonOptions.Resume),
                 cancellationToken: cancellationToken,
                 showBanner: !result.GetValue(commonOptions.NoBanner),
-                insecure: result.GetValue(insecureOption)), cancellationToken);
+                insecure: result.GetValue(insecureOption), trackScan: true,
+                acceptRuleChange: result.GetValue<bool>("--accept-rule-change"),
+                acceptIncompleteReport: result.GetValue<bool>("--accept-incomplete-report"),
+                credentialVariable: result.GetValue(credentialOptions.NtHashEnvironment)), cancellationToken);
         });
 
         return command;
@@ -492,7 +614,9 @@ internal static class CliCommandFactory
                 fullScan: !result.GetValue(options.Resume),
                 cancellationToken: cancellationToken,
                 showBanner: !result.GetValue(options.NoBanner),
-                insecure: result.GetValue(insecureOption)), cancellationToken);
+                insecure: result.GetValue(insecureOption), trackScan: true,
+                acceptRuleChange: result.GetValue<bool>("--accept-rule-change"),
+                acceptIncompleteReport: result.GetValue<bool>("--accept-incomplete-report")), cancellationToken);
         });
 
         return command;
@@ -614,7 +738,9 @@ internal static class CliCommandFactory
                         fullScan: result.GetValue(fullScanOption) && !result.GetValue(common.Resume),
                         cancellationToken: cancellationToken,
                         showBanner: !result.GetValue(common.NoBanner),
-                        insecure: insecure);
+                        insecure: insecure, trackScan: true,
+                        acceptRuleChange: result.GetValue<bool>("--accept-rule-change"),
+                        acceptIncompleteReport: result.GetValue<bool>("--accept-incomplete-report"), browser: true);
 #endif
                 }
 
@@ -630,7 +756,9 @@ internal static class CliCommandFactory
                     fullScan: result.GetValue(fullScanOption) && !result.GetValue(common.Resume),
                     cancellationToken: cancellationToken,
                     showBanner: !result.GetValue(common.NoBanner),
-                    insecure: insecure);
+                    insecure: insecure, trackScan: true,
+                    acceptRuleChange: result.GetValue<bool>("--accept-rule-change"),
+                    acceptIncompleteReport: result.GetValue<bool>("--accept-incomplete-report"));
             }, cancellationToken);
         });
 
@@ -713,7 +841,9 @@ internal static class CliCommandFactory
                 fullScan: result.GetValue(fullScanOption) && !result.GetValue(common.Resume),
                 cancellationToken: cancellationToken,
                 showBanner: !result.GetValue(common.NoBanner),
-                insecure: result.GetValue(insecureOption)), cancellationToken);
+                insecure: result.GetValue(insecureOption), trackScan: true,
+                acceptRuleChange: result.GetValue<bool>("--accept-rule-change"),
+                acceptIncompleteReport: result.GetValue<bool>("--accept-incomplete-report")), cancellationToken);
         });
 
         return command;
@@ -730,7 +860,8 @@ internal static class CliCommandFactory
             Console.Error.WriteLine("Scan cancelled.");
             return CliExitCodes.Cancelled;
         }
-        catch (CliRuleLoadException exception)
+        catch (Exception exception) when (exception is CliRuleLoadException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
         {
             Console.Error.WriteLine($"Error: {exception.Message}");
             return CliExitCodes.Failed;
@@ -1075,12 +1206,18 @@ internal static class CliCommandFactory
 
     private static void AddResumeValidator(Command command, Option<bool> resumeOption, Option<bool> enumerateOnlyOption)
     {
+        var acceptRules = new Option<bool>("--accept-rule-change") { Description = "Allow --resume to continue after the rules changed." };
+        var acceptReport = new Option<bool>("--accept-incomplete-report") { Description = "Allow --resume when earlier legacy findings are unavailable." };
+        command.Add(acceptRules);
+        command.Add(acceptReport);
         command.Validators.Add(result =>
         {
             if (result.GetValue(resumeOption) && result.GetValue(enumerateOnlyOption))
             {
                 result.AddError("--resume cannot be combined with --enum-only because enumeration does not process or checkpoint content.");
             }
+            if (!result.GetValue(resumeOption) && (result.GetValue(acceptRules) || result.GetValue(acceptReport)))
+                result.AddError("The resume acceptance flags require --resume.");
         });
     }
 

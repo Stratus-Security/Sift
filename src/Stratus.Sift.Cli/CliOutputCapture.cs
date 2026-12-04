@@ -25,6 +25,9 @@ internal sealed class CliOutputCapture
     private readonly string _eventSpoolPath;
     private readonly string _findingSpoolPath;
     private readonly bool _append;
+    private readonly bool _privateFile;
+    private readonly CliOutputStyle _style;
+    private readonly CliJsonOutputDocument? _seed;
     private readonly DateTimeOffset _startedAtUtc = DateTimeOffset.UtcNow;
     private readonly Channel<OutputCaptureMessage> _channel = Channel.CreateBounded<OutputCaptureMessage>(
         new BoundedChannelOptions(OutputQueueCapacity)
@@ -35,11 +38,15 @@ internal sealed class CliOutputCapture
         });
     private readonly Task _writerTask;
 
-    internal CliOutputCapture(string path, CliOutputFormat format, CliOutputStyle style, string title, bool append = false, bool verbose = false)
+    internal CliOutputCapture(string path, CliOutputFormat format, CliOutputStyle style, string title, bool append = false,
+        bool verbose = false, CliJsonOutputDocument? seed = null, bool privateFile = false)
     {
         _path = path;
         _format = format;
         _verbose = verbose;
+        _style = style;
+        _seed = seed;
+        _privateFile = privateFile;
         _title = title;
         var suffix = $".{Environment.ProcessId}.{Guid.NewGuid():N}";
         _temporaryPath = path + suffix + ".partial";
@@ -157,7 +164,7 @@ internal sealed class CliOutputCapture
             Directory.CreateDirectory(directory);
         }
 
-        var existingJsonDocument = await ReadExistingJsonDocumentAsync();
+        var existingJsonDocument = _seed ?? await ReadExistingJsonDocumentAsync();
         var appendCli = _append
             && _format == CliOutputFormat.Cli
             && File.Exists(_path)
@@ -179,6 +186,10 @@ internal sealed class CliOutputCapture
         if (appendCli && cliStream != null)
         {
             await cliStream.WriteLineAsync();
+        }
+        else if (cliStream != null && _seed is not null)
+        {
+            await WriteEarlierFindingsAsync(cliStream, _seed);
         }
 
         try
@@ -298,10 +309,39 @@ internal sealed class CliOutputCapture
         }
     }
 
-    private static StreamWriter CreateSpoolWriter(string path)
-        => new(
-            new FileStream(path, FileMode.CreateNew, FileAccess.Write, System.IO.FileShare.Read),
-            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    private StreamWriter CreateSpoolWriter(string path) => new(OpenNewFile(path, System.IO.FileShare.Read), new UTF8Encoding(false));
+
+    private FileStream OpenNewFile(string path, System.IO.FileShare sharing)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = sharing,
+            BufferSize = 64 * 1024, Options = FileOptions.Asynchronous | FileOptions.SequentialScan };
+        if (_privateFile && !OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(path, options);
+    }
+
+    private async Task WriteEarlierFindingsAsync(StreamWriter writer, CliJsonOutputDocument document)
+    {
+        var formatter = _style == CliOutputStyle.Snaffler ? new CliSnafflerFormatter() : null;
+        foreach (var finding in document.FindingsList)
+        {
+            if (formatter != null)
+            {
+                await writer.WriteLineAsync(formatter.FormatFinding(CliAnalysisRunner.ToIssue(finding), finding.ResourcePath,
+                    timestampUtc: finding.DetectedAtUtc, verbose: _verbose).PlainText);
+                continue;
+            }
+            await writer.WriteLineAsync($"Finding: {finding.RuleName}");
+            await writer.WriteLineAsync($"  Risk: {finding.Severity}");
+            var path = finding.IsMetadata ? CliFindingFormatter.FormatMetadataPath(finding.ResourcePath) : finding.ResourcePath;
+            await writer.WriteLineAsync($"  Path: {path}");
+            if (!finding.IsMetadata) await writer.WriteLineAsync($"  Evidence: {finding.Evidence ?? finding.Snippet}");
+            if (_verbose)
+            {
+                await writer.WriteLineAsync($"  Owner: {finding.Owner ?? "Unknown"}");
+                await writer.WriteLineAsync($"  Last edit (local): {finding.LastEditedAtLocal?.ToString("O") ?? "Unknown"}");
+            }
+        }
+    }
 
     private static async Task SpoolExistingRecordsAsync(
         CliJsonOutputDocument existing,
@@ -318,8 +358,6 @@ internal sealed class CliOutputCapture
             await findingSpool.WriteLineAsync(JsonSerializer.Serialize(item, CliJsonContext.Default.CliOutputFindingRecord));
         }
 
-        existing.Events.Clear();
-        existing.FindingsList.Clear();
     }
 
     private static async Task FlushCliLinesAsync(StreamWriter writer, List<string> lines)
@@ -343,13 +381,7 @@ internal sealed class CliOutputCapture
         CliJsonOutputDocument? previous,
         long newFindingRecords)
     {
-        await using (var stream = new FileStream(
-                         _temporaryPath,
-                         FileMode.CreateNew,
-                         FileAccess.Write,
-                         System.IO.FileShare.None,
-                         bufferSize: 64 * 1024,
-                         FileOptions.Asynchronous | FileOptions.SequentialScan))
+        await using (var stream = OpenNewFile(_temporaryPath, System.IO.FileShare.None))
         {
             using var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
             writer.WriteStartObject();
@@ -368,6 +400,7 @@ internal sealed class CliOutputCapture
             writer.WriteEndObject();
             await writer.FlushAsync();
             await stream.FlushAsync();
+            if (_privateFile) stream.Flush(flushToDisk: true);
         }
 
         File.Move(_temporaryPath, _path, overwrite: true);

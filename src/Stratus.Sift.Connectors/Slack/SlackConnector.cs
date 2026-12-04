@@ -28,6 +28,7 @@ public sealed class SlackConnector : IConnector, IConnectorCheckpointScopeProvid
     }
 
     public string ProviderName => CommonConstants.ConnectorProviders.Slack;
+    public string WorkspaceName => _workspaceName;
     public string CheckpointScope => !string.IsNullOrWhiteSpace(_checkpointScope)
         ? _checkpointScope
         : throw new InvalidOperationException("The Slack connector has not been initialized.");

@@ -33,17 +33,27 @@ internal static class CliScanRunner
         bool showBanner = true,
         bool insecure = false,
         CliCheckpointStore? checkpointStoreOverride = null,
-        CliResumeStore? resumeStoreOverride = null)
+        CliResumeStore? resumeStoreOverride = null,
+        bool trackScan = false,
+        CliSavedScan? savedScan = null,
+        bool acceptRuleChange = false,
+        bool acceptIncompleteReport = false,
+        bool browser = false)
     {
+        trackScan &= !enumerateOnly;
         var effectiveOutputOptions = ResolveOutputOptions(outputOptions, fullScan);
-        await using var display = new CliProgressDisplay(
-            $"Remote {providerName} scan",
-            effectiveOutputOptions,
-            showBanner);
         await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, () => Program.CreateHost(insecure), cancellationToken);
         var throttleNotifications = session.Host.Services.GetRequiredService<ThrottleNotificationHub>();
         var checkpointStore = checkpointStoreOverride ?? session.Host.Services.GetRequiredService<CliCheckpointStore>();
         var resumeStore = resumeStoreOverride ?? session.Host.Services.GetRequiredService<CliResumeStore>();
+        using var run = trackScan ? new CliSavedScanRun(checkpointStore, resumeStore,
+            CliSavedScanSettings.ForConnector(providerName, config, browser, includeBinary, rulesPath, llmOptions, outputOptions, showBanner, insecure),
+            fullScan, savedScan, acceptRuleChange, acceptIncompleteReport) : null;
+        if (run != null) await run.ValidateAsync(session.RuleFingerprint, cancellationToken);
+        await using var display = new CliProgressDisplay(
+            $"Remote {providerName} scan",
+            trackScan && effectiveOutputOptions != null ? effectiveOutputOptions with { Path = null } : effectiveOutputOptions,
+            showBanner, deferOutput: trackScan);
         display.AttachThrottleMonitor(throttleNotifications);
 
         var connectors = session.Host.Services.GetServices<IConnector>();
@@ -75,9 +85,16 @@ internal static class CliScanRunner
         }
 
         var scanOptions = CreateScanOptions(includeBinary, llmOptions);
-        CliContentOptions.Apply(scanOptions, session.Host.Services.GetRequiredService<IConfiguration>(), config);
+        if (connector is Stratus.Sift.Connectors.Slack.SlackConnector slack)
+            run?.SetLabel(slack.WorkspaceName);
+#if !SIFT_NATIVE_AOT
+        if (connector is SlackBrowserConnector slackBrowser)
+            run?.SetLabel(slackBrowser.WorkspaceName);
+#endif
+        CliContentOptions.Apply(scanOptions, session.Host.Services.GetRequiredService<IConfiguration>(), run?.Saved?.Settings.Content ?? config);
+        run?.SetContentOptions(CliContentOptions.Capture(scanOptions));
         var ruleFingerprints = CliResumeIdentity.GetCompatibleRuleFingerprints(
-            providerName, rulesPath, session.RuleFingerprint);
+            providerName, rulesPath, session.RuleFingerprint, includeLegacyCandidates: run?.AdoptLegacy == true);
         string GetConnectorScope(string ruleFingerprint) => CliResumeIdentity.CreateConnectorScope(
             providerName,
             config,
@@ -86,10 +103,13 @@ internal static class CliScanRunner
             includeBinary,
             llmOptions,
             scanOptions);
-        (string Scope, string? Release)[] GetConnectorScopes() => ruleFingerprints
-            .Select(option => (GetConnectorScope(option.Fingerprint), option.Release)).ToArray();
+        (string Scope, string? Release, string Fingerprint)[] GetConnectorScopes() => ruleFingerprints
+            .Select(option => (GetConnectorScope(option.Fingerprint), option.Release, option.Fingerprint)).ToArray();
+        string RuntimeIdentity() => connector is IConnectorCheckpointScopeProvider provider ? provider.CheckpointScope : providerName;
+        if (connector is not IConnectorCheckpointScopeProvider { IsCheckpointScopeStable: false })
+            run?.VerifyIdentity(RuntimeIdentity());
 
-        if (!fullScan && !enumerateOnly
+        if (!fullScan && !enumerateOnly && run?.Saved is null
             && (connector is not IConnectorCheckpointScopeProvider provider || provider.IsCheckpointScopeStable))
         {
             try
@@ -97,7 +117,7 @@ internal static class CliScanRunner
                 if (!GetConnectorScopes().Any(candidate =>
                         checkpointStore.HasRemoteDriveTokenForScope(candidate.Scope)
                         || checkpointStore.GetRemoteJournalHashes(candidate.Scope).Any(resumeStore.HasDurableItemsByHash))
-                    && !resumeStore.HasUnindexedJournals(checkpointStore.GetAllRemoteJournalHashes()))
+                    && !resumeStore.HasUnindexedJournals(checkpointStore.GetIndexedJournalHashes()))
                 {
                     return FailMissingResume(display, $"no saved checkpoint or completed items match this {connector.ProviderName} scan");
                 }
@@ -164,7 +184,15 @@ internal static class CliScanRunner
         }
 
         // Delegated connectors may identify the authenticated principal during discovery.
+        run?.VerifyIdentity(RuntimeIdentity());
         var connectorScope = GetConnectorScope(session.RuleFingerprint);
+        static string SourceId(IRemoteDrive drive) => $"remote:{drive.ConnectionId}";
+        CliSavedSource Source(IRemoteDrive drive, string scope)
+        {
+            var key = GetRemoteCheckpointKey(scope, drive);
+            var legacy = new CliSavedSource($"remote:{key}", key);
+            return run?.Source(SourceId(drive), legacy) ?? legacy;
+        }
 
         var remoteDriveScanner = session.Host.Services.GetRequiredService<RemoteDriveScanner>();
         display.SetTotalDrives(drives.Count);
@@ -179,30 +207,33 @@ internal static class CliScanRunner
             var checkpointCount = 0;
             var journalCount = 0;
             string? legacyRelease = null;
+            var matchedRules = session.RuleFingerprint;
             try
             {
-                foreach (var candidate in GetConnectorScopes())
+                var candidates = run?.Saved != null ? [(connectorScope, (string?)null, session.RuleFingerprint)] : GetConnectorScopes();
+                foreach (var (scope, release, fingerprint) in candidates)
                 {
                     checkpointCount = 0;
                     journalCount = 0;
                     journalKeys.Clear();
                     foreach (var drive in drives)
                     {
-                        var key = GetRemoteCheckpointKey(candidate.Scope, drive);
-                        if (!string.IsNullOrWhiteSpace(checkpointStore.GetRemoteDriveToken(key)))
+                        var source = Source(drive, scope);
+                        if (!string.IsNullOrWhiteSpace(checkpointStore.GetRemoteDriveToken(source.Token!)))
                         {
                             checkpointCount++;
                         }
-                        else if (resumeStore.HasDurableItems($"remote:{key}"))
+                        else if (resumeStore.HasDurableItems(source.Journal))
                         {
                             journalCount++;
-                            journalKeys.Add(key);
+                            journalKeys.Add(source.Journal);
                         }
                     }
                     if (checkpointCount + journalCount > 0)
                     {
-                        connectorScope = candidate.Scope;
-                        legacyRelease = candidate.Release;
+                        connectorScope = scope;
+                        legacyRelease = release;
+                        matchedRules = fingerprint;
                         break;
                     }
                 }
@@ -215,15 +246,19 @@ internal static class CliScanRunner
             if (checkpointCount + journalCount == 0)
                 return FailMissingResume(display, $"no saved checkpoint or completed items match this {connector.ProviderName} scan");
 
+            if (run?.AdoptLegacy == true && !CliResumeIdentity.RulesMatch(matchedRules, session.RuleFingerprint))
+                await display.RunInteractivePromptAsync(async () => { await run.ConfirmRulesChangedAsync(cancellationToken); return true; });
             if (legacyRelease != null)
-                display.WriteEvent($"Using compatible {legacyRelease} checkpoint with unchanged bundled rules.", ConsoleColor.Cyan);
+                display.WriteEvent($"Using saved {legacyRelease} checkpoint.", ConsoleColor.Cyan);
             display.WriteEvent(
                 $"Resumed {connector.ProviderName} scan: {checkpointCount:N0} of {drives.Count:N0} drive(s) have source checkpoints; {journalCount:N0} have completed-item journals.",
                 ConsoleColor.Cyan);
         }
 
-        checkpointStore.RegisterRemoteDrives(
-            connectorScope, drives.Select(drive => GetRemoteCheckpointKey(connectorScope, drive)));
+        if (run is null || run.AdoptLegacy)
+            checkpointStore.RegisterRemoteDrives(connectorScope, drives.Select(drive => GetRemoteCheckpointKey(connectorScope, drive)));
+        if (run != null)
+            await run.AttachAsync(display, drives.ToDictionary(SourceId, drive => Source(drive, connectorScope)), cancellationToken);
 
         var llmValidator = await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
         display.SetPhase($"Scanning {connector.ProviderName}");
@@ -236,7 +271,8 @@ internal static class CliScanRunner
 
             try
             {
-                var checkpointKey = GetRemoteCheckpointKey(connectorScope, drive);
+                var source = Source(drive, connectorScope);
+                var checkpointKey = source.Token!;
                 if (fullScan)
                 {
                     checkpointStore.ClearRemoteDriveToken(checkpointKey);
@@ -244,11 +280,11 @@ internal static class CliScanRunner
                 var deltaToken = fullScan ? null : checkpointStore.GetRemoteDriveToken(checkpointKey);
                 if (!fullScan && string.IsNullOrWhiteSpace(deltaToken))
                 {
-                    display.WriteEvent(journalKeys.Contains(checkpointKey)
+                    display.WriteEvent(journalKeys.Contains(source.Journal)
                         ? $"Re-enumerating {drive.Name} from the beginning; completed items will be skipped."
                         : $"Starting {drive.Name} from the beginning (no saved progress for this drive).", ConsoleColor.Cyan);
                 }
-                await using var resumeSession = resumeStore.OpenSession($"remote:{checkpointKey}", resume: !fullScan);
+                await using var resumeSession = resumeStore.OpenSession(source.Journal, resume: !fullScan);
                 await ScanRemoteDriveAsync(
                     drive,
                     deltaToken,
@@ -305,8 +341,14 @@ internal static class CliScanRunner
         bool fullScan = DefaultFullScan,
         CancellationToken cancellationToken = default,
         bool showBanner = true,
-        bool insecure = false)
+        bool insecure = false,
+        bool trackScan = false,
+        CliSavedScan? savedScan = null,
+        bool acceptRuleChange = false,
+        bool acceptIncompleteReport = false,
+        string? credentialVariable = null)
     {
+        trackScan &= !enumerateOnly;
         var effectiveOutputOptions = ResolveOutputOptions(outputOptions, fullScan);
         performanceOptions ??= new CliFilesystemPerformanceOptions();
         var workerCount = performanceOptions.ResolveWorkerCount();
@@ -316,16 +358,26 @@ internal static class CliScanRunner
             queueCapacity,
             performanceOptions.MaxReadBytesPerSecond,
             performanceOptions.DiagnosticsOutputPath);
-        await using var display = new CliProgressDisplay(target.Mode == FileSystemScanMode.Folder
-            ? $"Local scan of {target.Value}"
-            : $"{target.DisplayName} crawl", effectiveOutputOptions, showBanner);
-
         await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, () => Program.CreateHost(insecure), cancellationToken);
         var fileScanner = session.Host.Services.GetRequiredService<FileScanner>();
         var standardEnumerator = session.Host.Services.GetRequiredService<StandardFileSystemEnumerator>();
         var resumeStore = session.Host.Services.GetRequiredService<CliResumeStore>();
+        using var run = trackScan ? new CliSavedScanRun(session.Host.Services.GetRequiredService<CliCheckpointStore>(), resumeStore,
+            CliSavedScanSettings.ForFilesystem(target, includeBinary, rulesPath, credential, llmOptions, outputOptions,
+                performanceOptions, kerberos, dnsServer, showBanner, insecure, credentialVariable ?? savedScan?.Settings.CredentialVariable),
+            fullScan, savedScan, acceptRuleChange, acceptIncompleteReport) : null;
+        if (run != null)
+        {
+            await run.ValidateAsync(session.RuleFingerprint, cancellationToken);
+            run.VerifyIdentity(credential?.QualifiedUserName ?? $"{Environment.UserDomainName}\\{Environment.UserName}");
+        }
+        await using var display = new CliProgressDisplay(target.Mode == FileSystemScanMode.Folder
+            ? $"Local scan of {target.Value}"
+            : $"{target.DisplayName} crawl", trackScan && effectiveOutputOptions != null ? effectiveOutputOptions with { Path = null } : effectiveOutputOptions,
+            showBanner, deferOutput: trackScan);
         var scanOptions = CreateScanOptions(includeBinary, llmOptions, performanceOptions.MaxReadBytesPerSecond, diagnostics.Scanner);
-        CliContentOptions.Apply(scanOptions, session.Host.Services.GetRequiredService<IConfiguration>());
+        CliContentOptions.Apply(scanOptions, session.Host.Services.GetRequiredService<IConfiguration>(), run?.Saved?.Settings.Content);
+        run?.SetContentOptions(CliContentOptions.Capture(scanOptions));
         Stratus.Sift.Core.Validation.ILlmClassifierValidator? llmValidator = null;
 
         if (target.Mode == FileSystemScanMode.Folder)
@@ -345,14 +397,18 @@ internal static class CliScanRunner
                 llmValidator = await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
             }
             display.SetPhase(enumerateOnly ? "Enumerating local filesystem" : "Scanning local filesystem");
+            var legacyContent = ContentOptionsForScope(session, includeBinary);
+            string Scope(string fingerprint) => CliResumeIdentity.CreateFilesystemScope(
+                target, target.Value, fingerprint, includeBinary, llmOptions, credential, kerberos, dnsServer, legacyContent);
+            var sourceId = Path.GetFullPath(target.Value);
+            var matchedRules = await SelectLegacyRulesAsync(run, session.RuleFingerprint,
+                fingerprint => resumeStore.HasDurableItems(Scope(fingerprint)), display, cancellationToken);
+            var source = run?.Source(sourceId, new(Scope(matchedRules))) ?? new CliSavedSource(Scope(matchedRules));
             if (!fullScan && !enumerateOnly)
             {
-                var resumeScope = CliResumeIdentity.CreateFilesystemScope(
-                    target, target.Value, session.RuleFingerprint, includeBinary, llmOptions,
-                    credential, kerberos, dnsServer, ContentOptionsForScope(session, includeBinary));
                 try
                 {
-                    if (!resumeStore.HasDurableItems(resumeScope))
+                    if (!resumeStore.HasDurableItems(source.Journal))
                         return FailMissingResume(display, "no completed items match this local scan");
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -360,20 +416,10 @@ internal static class CliScanRunner
                     return FailMissingResume(display, $"could not read saved local resume state: {GetErrorMessage(ex)}");
                 }
             }
+            if (run != null) await run.AttachAsync(display, new Dictionary<string, CliSavedSource> { [sourceId] = source }, cancellationToken);
             await using var resumeSession = enumerateOnly
                 ? null
-                : OpenFilesystemResumeSession(
-                    resumeStore,
-                    target,
-                    target.Value,
-                    session,
-                    includeBinary,
-                    llmOptions,
-                    credential,
-                    kerberos,
-                    dnsServer,
-                    fullScan,
-                    display);
+                : OpenFilesystemResumeSession(resumeStore, source.Journal, fullScan, display);
             await ScanFileSystemRootAsync(
                 target.Value,
                 standardEnumerator,
@@ -407,7 +453,8 @@ internal static class CliScanRunner
                 fullScan,
                 performanceOptions.SmbTimeoutSeconds,
                 diagnostics,
-                cancellationToken);
+                cancellationToken,
+                run);
         }
 
         if (kerberos)
@@ -418,7 +465,7 @@ internal static class CliScanRunner
             return CliExitCodes.Failed;
         }
 
-        return await RunWindowsDiscoveryScanAsync(target, credential, enumerateOnly, session, display, scanOptions, fileScanner, standardEnumerator, llmValidator, llmOptions, resumeStore, includeBinary, kerberos, dnsServer, fullScan, diagnostics, cancellationToken);
+        return await RunWindowsDiscoveryScanAsync(target, credential, enumerateOnly, session, display, scanOptions, fileScanner, standardEnumerator, llmValidator, llmOptions, resumeStore, includeBinary, kerberos, dnsServer, fullScan, diagnostics, cancellationToken, run);
     }
 
     internal static bool ShouldUseKerberosPreferredAuthentication(CliWindowsCredential? credential) =>
@@ -438,7 +485,8 @@ internal static class CliScanRunner
         bool fullScan,
         int smbTimeoutSeconds,
         CliScanDiagnostics diagnostics,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CliSavedScanRun? run)
     {
         var kerberosService = session.Host.Services.GetRequiredService<SmbKerberosService>();
         var usesNtHash = credential?.UsesNtHash == true;
@@ -558,20 +606,31 @@ internal static class CliScanRunner
         var remoteDriveScanner = session.Host.Services.GetRequiredService<RemoteDriveScanner>();
         var checkpointStore = session.Host.Services.GetRequiredService<CliCheckpointStore>();
         var resumeStore = session.Host.Services.GetRequiredService<CliResumeStore>();
-        string CheckpointKey(IRemoteDrive drive)
+        string CheckpointKey(IRemoteDrive drive, string fingerprint)
         {
             var filesystemScope = CliResumeIdentity.CreateFilesystemScope(
-                target, drive.WebUrl, session.RuleFingerprint, scanOptions.EnableBinaryDocuments,
+                target, drive.WebUrl, fingerprint, scanOptions.EnableBinaryDocuments,
                 llmOptions, credential, strictKerberos: !allowNtlmFallback, dnsServer, scanOptions);
             return $"filesystem-smb:{filesystemScope}:{drive.ConnectionId}";
         }
+        var matchedRules = await SelectLegacyRulesAsync(run, session.RuleFingerprint, fingerprint => discovery.Drives.Any(drive =>
+        {
+            var key = CheckpointKey(drive, fingerprint);
+            return !string.IsNullOrWhiteSpace(checkpointStore.GetRemoteDriveToken(key)) || resumeStore.HasDurableItems(key);
+        }), display, cancellationToken);
+        var sources = discovery.Drives.ToDictionary(drive => drive.ConnectionId, drive =>
+        {
+            var key = CheckpointKey(drive, matchedRules);
+            var legacy = new CliSavedSource(key, key);
+            return run?.Source(drive.ConnectionId, legacy) ?? legacy;
+        });
         if (!fullScan)
         {
             try
             {
-                if (!discovery.Drives.Any(drive =>
-                    !string.IsNullOrWhiteSpace(checkpointStore.GetRemoteDriveToken(CheckpointKey(drive)))
-                    || resumeStore.HasDurableItems(CheckpointKey(drive))))
+                if (!sources.Values.Any(source =>
+                    !string.IsNullOrWhiteSpace(checkpointStore.GetRemoteDriveToken(source.Token!))
+                    || resumeStore.HasDurableItems(source.Journal)))
                     return FailMissingResume(display, "no saved checkpoint or completed items match these SMB shares");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -579,6 +638,7 @@ internal static class CliScanRunner
                 return FailMissingResume(display, $"could not read saved SMB resume state: {GetErrorMessage(ex)}");
             }
         }
+        if (run != null) await run.AttachAsync(display, sources, cancellationToken);
         llmValidator ??= await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
         display.SetTotalDrives(discovery.Drives.Count);
         display.SetPhase("Scanning SMB shares");
@@ -590,13 +650,14 @@ internal static class CliScanRunner
             display.ClearCurrentPath();
             try
             {
-                var checkpointKey = CheckpointKey(drive);
+                var source = sources[drive.ConnectionId];
+                var checkpointKey = source.Token!;
                 if (fullScan)
                 {
                     checkpointStore.ClearRemoteDriveToken(checkpointKey);
                 }
                 var deltaToken = fullScan ? null : checkpointStore.GetRemoteDriveToken(checkpointKey);
-                await using var resumeSession = resumeStore.OpenSession(checkpointKey, resume: !fullScan);
+                await using var resumeSession = resumeStore.OpenSession(source.Journal, resume: !fullScan);
                 await ScanRemoteDriveAsync(
                     drive,
                     deltaToken,
@@ -659,7 +720,8 @@ internal static class CliScanRunner
         IPAddress? dnsServer,
         bool fullScan,
         CliScanDiagnostics diagnostics,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CliSavedScanRun? run)
     {
         var smbDiscovery = session.Host.Services.GetRequiredService<SmbDiscoveryService>();
         WindowsImpersonationSession impersonationSession;
@@ -737,14 +799,21 @@ internal static class CliScanRunner
                 return display.ErrorCount > 0 ? CliExitCodes.Partial : CliExitCodes.Success;
             }
             display.EndDiscovery();
-            string ResumeScope(string root) => CliResumeIdentity.CreateFilesystemScope(
-                target, root, session.RuleFingerprint, includeBinary, llmOptions, credential,
+            string ResumeScope(string root, string fingerprint) => CliResumeIdentity.CreateFilesystemScope(
+                target, root, fingerprint, includeBinary, llmOptions, credential,
                 strictKerberos, dnsServer, scanOptions);
+            var matchedRules = await SelectLegacyRulesAsync(run, session.RuleFingerprint,
+                fingerprint => roots.Any(root => resumeStore.HasDurableItems(ResumeScope(root, fingerprint))), display, cancellationToken);
+            var sources = roots.ToDictionary(root => root, root =>
+            {
+                var legacy = new CliSavedSource(ResumeScope(root, matchedRules));
+                return run?.Source(root, legacy) ?? legacy;
+            });
             if (!fullScan)
             {
                 try
                 {
-                    if (!roots.Any(root => resumeStore.HasDurableItems(ResumeScope(root))))
+                    if (!sources.Values.Any(source => resumeStore.HasDurableItems(source.Journal)))
                         return FailMissingResume(display, "no completed items match these SMB shares");
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -752,6 +821,7 @@ internal static class CliScanRunner
                     return FailMissingResume(display, $"could not read saved SMB resume state: {GetErrorMessage(ex)}");
                 }
             }
+            if (run != null) await run.AttachAsync(display, sources, cancellationToken);
             llmValidator ??= await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
             display.SetTotalDrives(roots.Count);
             display.SetPhase("Scanning SMB shares");
@@ -766,14 +836,7 @@ internal static class CliScanRunner
                 {
                     await using var resumeSession = OpenFilesystemResumeSession(
                         resumeStore,
-                        target,
-                        root,
-                        session,
-                        includeBinary,
-                        llmOptions,
-                        credential,
-                        strictKerberos,
-                        dnsServer,
+                        sources[root].Journal,
                         fullScan,
                         display);
                     await impersonationSession.RunAsync(() => ScanFileSystemRootAsync(
@@ -942,6 +1005,20 @@ internal static class CliScanRunner
         }
     }
 
+    private static async Task<string> SelectLegacyRulesAsync(CliSavedScanRun? run, string currentRules,
+        Func<string, bool> hasProgress, CliProgressDisplay display, CancellationToken cancellationToken)
+    {
+        if (run?.AdoptLegacy != true) return currentRules;
+        foreach (var (fingerprint, _) in CliResumeIdentity.GetCompatibleRuleFingerprints(string.Empty, null, currentRules, includeLegacyCandidates: true))
+        {
+            if (!hasProgress(fingerprint)) continue;
+            if (!CliResumeIdentity.RulesMatch(fingerprint, currentRules))
+                await display.RunInteractivePromptAsync(async () => { await run.ConfirmRulesChangedAsync(cancellationToken); return true; });
+            return fingerprint;
+        }
+        return currentRules;
+    }
+
     private static int FailMissingResume(CliProgressDisplay display, string reason)
     {
         display.WriteEvent($"Error: {reason}. Run without --resume to start a full scan, or use the original target, account, rules, and scan options.", ConsoleColor.Red);
@@ -978,27 +1055,10 @@ internal static class CliScanRunner
 
     private static CliResumeSession OpenFilesystemResumeSession(
         CliResumeStore resumeStore,
-        FileSystemScanTarget target,
-        string rootPath,
-        CliScannerSession session,
-        bool includeBinary,
-        CliLlmOptions? llmOptions,
-        CliWindowsCredential? credential,
-        bool strictKerberos,
-        IPAddress? dnsServer,
+        string scope,
         bool fullScan,
         CliProgressDisplay display)
     {
-        var scope = CliResumeIdentity.CreateFilesystemScope(
-            target,
-            rootPath,
-            session.RuleFingerprint,
-            includeBinary,
-            llmOptions,
-            credential,
-            strictKerberos,
-            dnsServer,
-            ContentOptionsForScope(session, includeBinary));
         var resumeSession = resumeStore.OpenSession(scope, resume: !fullScan);
         if (!fullScan && resumeSession.CompletedCount > 0)
         {

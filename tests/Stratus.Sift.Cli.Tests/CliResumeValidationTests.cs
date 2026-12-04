@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Stratus.Sift.Cli;
@@ -9,6 +10,49 @@ namespace Stratus.Sift.Cli.Tests;
 
 public sealed class CliResumeValidationTests
 {
+    [Fact]
+    public async Task SavedAtlassianResume_KeepsOldCheckpointAfterRuleChange()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            var (store, journals) = CreateStores(directory);
+            var drive = new UncalledDrive();
+            var config = new Dictionary<string, string> { ["Token"] = "fixture-atlassian-credential" };
+            var oldRules = CliResumeIdentity.GetCompatibleRuleFingerprints("Atlassian", null, CliResumeIdentity.CreateRuleFingerprint(null))
+                .Single(option => option.Release == "v0.1.68").Fingerprint;
+            var scope = CliResumeIdentity.CreateConnectorScope("Atlassian", config, "", oldRules, false, null);
+            store.SetRemoteDriveToken($"{scope}:{drive.ConnectionId}", "legacy-token");
+
+            var output = Path.Combine(directory, "previous.json");
+            await File.WriteAllTextAsync(output, "{\"SchemaVersion\":\"1.0\",\"Findings\":1,\"FindingsList\":[{\"RuleName\":\"prior finding\"}]}");
+            var original = new CliOutputOptions(output, CliOutputFormat.Json, CliOutputStyle.Default);
+            Assert.Equal(CliExitCodes.Success, await CliScanRunner.RunConnectorScanAsync("Atlassian", config, false, false, null,
+                outputOptions: original, connectorOverride: new SingleDriveConnector(drive, "Atlassian"), fullScan: false, showBanner: false,
+                checkpointStoreOverride: store, resumeStoreOverride: journals, trackScan: true));
+            var saved = Assert.Single(store.GetSavedScans());
+            Assert.False(saved.LegacyReportIncomplete);
+            Assert.DoesNotContain(config["Token"], await File.ReadAllTextAsync(store.FilePath));
+            Assert.Equal("legacy-token", drive.LastDeltaToken);
+
+            saved = saved with { RuleFingerprint = "earlier-rule-version" };
+            store.SaveScan(saved);
+            var resumedDrive = new UncalledDrive(drive.Id);
+            var newPath = Path.Combine(directory, "regenerated.json");
+            Assert.Equal(CliExitCodes.Success, await CliScanRunner.RunConnectorScanAsync("Atlassian", config, false, false, null,
+                outputOptions: original with { Path = newPath }, connectorOverride: new SingleDriveConnector(resumedDrive, "Atlassian"),
+                fullScan: false, showBanner: false, checkpointStoreOverride: store, resumeStoreOverride: journals,
+                trackScan: true, savedScan: saved, acceptRuleChange: true));
+            Assert.Equal("token", resumedDrive.LastDeltaToken);
+            Assert.Equal("prior finding", Assert.Single((await CliAnalysisRunner.LoadAsync(newPath)).FindingsList).RuleName);
+            Assert.Equal(saved.Id, Assert.Single(store.GetSavedScans()).Id);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ConnectorResume_WithNoMatchingProgress_FailsBeforeScanning()
     {
@@ -274,11 +318,11 @@ public sealed class CliResumeValidationTests
         }
     }
 
-    private sealed class UncalledDrive : IRemoteDrive
+    private sealed class UncalledDrive(string? id = null) : IRemoteDrive
     {
         public bool WasScanned { get; private set; }
         public string? LastDeltaToken { get; private set; }
-        public string Id { get; } = Guid.NewGuid().ToString("N");
+        public string Id { get; } = id ?? Guid.NewGuid().ToString("N");
         public string Name => "No checkpoint";
         public string ConnectionId => $"test-resume://{Id}";
         public string WebUrl => "https://example.test/";
@@ -291,6 +335,86 @@ public sealed class CliResumeValidationTests
             WasScanned = true;
             LastDeltaToken = deltaToken;
             return Task.FromResult(((IEnumerable<IRemoteFile>)[], "token"));
+        }
+    }
+}
+
+[CollectionDefinition("Saved scan environment", DisableParallelization = true)]
+public sealed class SavedScanEnvironment;
+
+[Collection("Saved scan environment")]
+public sealed class CliSavedScanCommandTests
+{
+    [Fact]
+    public async Task ResumeWithoutFlags_UsesSavedTargetAndCanExportFindingsFromEveryAttempt()
+    {
+        using var state = new IsolatedState();
+        await File.WriteAllTextAsync(Path.Combine(state.Target, "first.txt"), "token=AKIA1234567890ABCDEF");
+        Assert.Equal(CliExitCodes.Success, await Program.RunAsync(["local", "--path", state.Target, "--no-banner"]));
+        await File.WriteAllTextAsync(Path.Combine(state.Target, "second.txt"), "token=AKIAABCDEFGHIJKLMNOP");
+        Assert.Equal(CliExitCodes.Success, await Program.RunAsync(["resume"]));
+
+        var checkpointPath = Path.Combine(state.Directory, "checkpoints.json");
+        var legacyState = JsonNode.Parse(await File.ReadAllTextAsync(checkpointPath))!.AsObject();
+        var legacyScan = Assert.Single(legacyState["SavedScans"]!.AsObject());
+        legacyScan.Value!.AsObject().Remove("Number");
+        await File.WriteAllTextAsync(checkpointPath, legacyState.ToJsonString());
+
+        var output = Path.Combine(state.Directory, "export.json");
+        Assert.Equal(CliExitCodes.Success, await Program.RunAsync(["resume", "LOCAL-1", "--output", output, "--output-format", "json"]));
+        var findings = (await CliAnalysisRunner.LoadAsync(output)).FindingsList.Where(finding => finding.RuleName == "AWS Access Key ID");
+        Assert.Equal(new[] { "first.txt", "second.txt" }, findings.Select(finding => Path.GetFileName(finding.ResourcePath)).Order());
+
+        var existing = Path.Combine(state.Directory, "existing.txt");
+        await File.WriteAllTextAsync(existing, "existing report");
+        Assert.Equal(CliExitCodes.Failed, await Program.RunAsync(["resume", "--output", existing]));
+        Assert.Equal("existing report", await File.ReadAllTextAsync(existing));
+
+        Assert.Equal(CliExitCodes.Success, await Program.RunAsync(["local", "--path", state.Target, "--no-banner"]));
+        Assert.Equal(CliExitCodes.Success, await Program.RunAsync(["resume", "local-2"]));
+        Assert.Equal(CliExitCodes.Success, await Program.RunAsync(["resume", legacyScan.Key]));
+    }
+
+    [Fact]
+    public async Task OriginalResumeCommand_RegistersLegacyLocalProgressAndImportsItsTextReport()
+    {
+        using var state = new IsolatedState();
+        var output = Path.Combine(state.Directory, "original.log");
+        await File.WriteAllTextAsync(Path.Combine(state.Target, "first.txt"), "token=AKIA1234567890ABCDEF");
+        Assert.Equal(CliExitCodes.Success, await CliScanRunner.RunScanAsync(new FileSystemScanTarget(FileSystemScanMode.Folder, state.Target),
+            false, null, false, outputOptions: new CliOutputOptions(output, CliOutputFormat.Cli, CliOutputStyle.Default), showBanner: false));
+        Assert.Equal(CliExitCodes.Failed, await Program.RunAsync(["resume"]));
+
+        await File.WriteAllTextAsync(Path.Combine(state.Target, "second.txt"), "token=AKIAABCDEFGHIJKLMNOP");
+        Assert.Equal(CliExitCodes.Success, await Program.RunAsync(["local", "--path", state.Target, "--output", output, "--resume", "--no-banner"]));
+        var changedPath = Path.Combine(state.Directory, "moved.log");
+        Assert.Equal(CliExitCodes.Success, await Program.RunAsync(["resume", "--output", changedPath]));
+        var findings = (await CliAnalysisRunner.LoadAsync(changedPath)).FindingsList.Where(finding => finding.RuleName == "AWS Access Key ID");
+        Assert.Equal(new[] { "first.txt", "second.txt" }, findings.Select(finding => Path.GetFileName(finding.ResourcePath)).Order());
+    }
+
+    private sealed class IsolatedState : IDisposable
+    {
+        private const string CheckpointVariable = "ContentScanner__CheckpointPath";
+        private const string ResumeVariable = "ContentScanner__ResumeDirectory";
+        private readonly string? _oldCheckpoint = Environment.GetEnvironmentVariable(CheckpointVariable);
+        private readonly string? _oldResume = Environment.GetEnvironmentVariable(ResumeVariable);
+
+        public string Directory { get; } = System.IO.Directory.CreateTempSubdirectory("sift-resume-").FullName;
+        public string Target { get; }
+
+        public IsolatedState()
+        {
+            Target = System.IO.Directory.CreateDirectory(Path.Combine(Directory, "scan")).FullName;
+            Environment.SetEnvironmentVariable(CheckpointVariable, Path.Combine(Directory, "checkpoints.json"));
+            Environment.SetEnvironmentVariable(ResumeVariable, Path.Combine(Directory, "resume"));
+        }
+
+        public void Dispose()
+        {
+            Environment.SetEnvironmentVariable(CheckpointVariable, _oldCheckpoint);
+            Environment.SetEnvironmentVariable(ResumeVariable, _oldResume);
+            System.IO.Directory.Delete(Directory, recursive: true);
         }
     }
 }

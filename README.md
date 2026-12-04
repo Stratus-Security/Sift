@@ -87,11 +87,25 @@ Throughput is unlimited by default, as used above. Resource limits can be set ex
 
 ## Common scan options
 
-Add `--output findings.log` to save text findings, or `--output findings.json --output-format json` for machine-readable output. A new scan replaces the output file; `--resume` continues a matching scan and appends to it. Use the same target, credentials, rules, and output path when resuming. If no saved progress matches, `--resume` fails; omit it to start a full scan.
+Add `--output findings.log` for a text report, or `--output findings.json --output-format json` for JSON. A new scan replaces the output file.
 
 `--enum-only` lists discovered roots without reading content. `--binary` extracts text from supported documents. `--rules <folder>` uses custom JSON rules. `--threads` and `--max-read-mib-per-second` limit filesystem scan load. `--llm-validate` uses a local Ollama model; normal scans do not require Ollama.
 
 `--insecure` skips certificate validation for Sift's outbound HTTPS requests and Linux LDAPS discovery for that run. Prefer trusting the issuing CA. See each [scan guide](#run-a-scan) for source-specific options and `.\sift.exe <command> --help` for the complete flag list.
+
+## Resume a scan
+
+```powershell
+sift resume
+sift resume --list
+sift resume atlassian-1 --output findings.json --output-format json
+```
+
+`sift resume` restores the saved target and settings. It prefers unfinished scans and asks for an ID if several scans qualify. IDs use the scan type and a number, like `atlassian-1` or `local-2`. Use the original credentials or sign in again. The report includes earlier findings, even if the original scan had no `--output`. Sift keeps one local copy of the findings per saved scan in the resume directory.
+
+If rules changed, Sift asks before applying the new rules to remaining work. Use `--accept-rule-change` in scripts, or start a fresh scan to apply the new rules to everything. Missing or unreadable progress fails with an error.
+
+For a checkpoint created before scan IDs, repeat the original command with `--resume` once. Include the original report path to recover earlier findings. If the report is missing, accept a partial report when prompted or pass `--accept-incomplete-report`.
 
 ## Scan sources
 
@@ -154,7 +168,7 @@ Use `--config Cloud=Worldwide`, `GccHigh`, `DoD`, or `China` to select matching 
 
 Content, filename, and extension rules use the item's filename even when its browser URL contains a query string or opens an Office viewer. Browser URLs remain available for policy scope and findings. Discovery resolves library targets on the tenant's root site, rejects malformed search responses, and stops repeated Graph continuation links with an incomplete result. Resume lookups are synchronized with worker updates. SharePoint-native scans use [ResourcePath REST APIs](https://learn.microsoft.com/en-us/sharepoint/dev/solution-guidance/supporting-and-in-file-and-folder-with-the-resourcepath-api) and encode browser links to preserve literal `#` and `%` characters in library, folder, and file names.
 
-Microsoft 365 resume records use server file versions to detect same-size edits. Files without a server version are scanned again. Older Microsoft 365 checkpoints are ignored after this reliability update, so the first `--resume` run starts a fresh scan.
+Microsoft 365 resume records use server file versions to detect same-size edits. Files without a server version are scanned again. If Sift cannot match an older Microsoft 365 checkpoint, it reports the missing progress and you can start a fresh scan.
 
 ### Additional Microsoft 365 workloads
 

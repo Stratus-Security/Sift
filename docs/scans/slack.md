@@ -73,7 +73,7 @@ Release binaries are Native AOT and require a token.
 
 ### Resume
 
-Repeat the scan command with `--resume`. Each conversation keeps its history and reply position plus the latest message time; Sift finishes pending pages or threads, then scans new or edited messages. A page not durably saved may be read again. Bundled-rule changes invalidate progress; older binary checkpoints may not match.
+Use [`sift resume`](../../README.md#resume-a-scan) with the original `SLACK_BOT_TOKEN`, or sign in again for a browser scan. Sift resumes saved history and reply positions per conversation, then checks for new or edited messages. Unfinished pages may replay.
 
 ## Troubleshooting
 

@@ -37,7 +37,7 @@ A new scan replaces its output file; a resumed scan appends to it.
 
 ### Resume
 
-Sift walks the folder again and skips files with a durable result and unchanged path, size, and modification time. Changed or unfinished files are scanned again; if nothing was saved, `--resume` fails. Bundled-rule changes invalidate progress; older binary checkpoints may not match.
+Use [`sift resume`](../../README.md#resume-a-scan) to reopen the saved folder. Sift walks the folder again and skips completed files with unchanged paths, sizes, and modification times. Changed or unfinished files are scanned again.
 
 ## Troubleshooting
 
