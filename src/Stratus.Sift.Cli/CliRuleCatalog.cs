@@ -78,11 +78,7 @@ internal static class CliRuleCatalogLoader
     {
         var catalog = new CliRuleCatalog([], [], []);
         var assembly = typeof(Classifier).Assembly;
-        var resources = assembly.GetManifestResourceNames()
-            .Where(name => name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-                && name.Contains(".Defaults.Data.", StringComparison.Ordinal)
-                && !name.Contains("Ignored", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(name => name, StringComparer.Ordinal);
+        var resources = GetBundledResourceNames(assembly);
 
         foreach (var resource in resources)
         {
@@ -107,6 +103,13 @@ internal static class CliRuleCatalogLoader
 
         return catalog;
     }
+
+    internal static IEnumerable<string> GetBundledResourceNames(System.Reflection.Assembly assembly)
+        => assembly.GetManifestResourceNames()
+            .Where(name => name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                && name.Contains(".Defaults.Data.", StringComparison.Ordinal)
+                && !name.Contains("Ignored", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(name => name, StringComparer.Ordinal);
 
     private static void LoadDocument(string json, string source, CliRuleCatalog catalog)
     {

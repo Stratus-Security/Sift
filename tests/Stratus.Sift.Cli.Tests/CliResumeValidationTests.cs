@@ -71,6 +71,94 @@ public sealed class CliResumeValidationTests
         }
     }
 
+    [Theory]
+    [InlineData("v0.1.68", "067f4fcebedfb07ed4df6b40a16d80dbe409b46f8e6f6f720f7f71abbab939a4")]
+    [InlineData("v0.1.72", "514d6578a49eabaf8c0928849108aadfebc6e45160a5483bd787dc5f01ca4918")]
+    public void AtlassianLegacyScope_MatchesPublishedWindowsX64Release(string release, string expectedScope)
+    {
+        var rules = CliResumeIdentity.CreateRuleFingerprint(null);
+        Assert.Equal(CliResumeIdentity.BundledRulesFromLegacyReleases, rules);
+        var fingerprint = Assert.Single(CliResumeIdentity.GetCompatibleRuleFingerprints("Atlassian", null, rules),
+            option => option.Release == release).Fingerprint;
+        var config = new Dictionary<string, string>
+        {
+            ["Url"] = "https://localhost:8765",
+            ["Email"] = "test@stratus.security",
+            ["Token"] = "dummy",
+            ["Project"] = "TEST"
+        };
+
+        Assert.Equal(expectedScope, CliResumeIdentity.CreateConnectorScope(
+            "Atlassian", config, "61a876944ed3f91eaf566d0e73d132b9", fingerprint, false, null));
+        Assert.Single(CliResumeIdentity.GetCompatibleRuleFingerprints("Atlassian", null, "changed-rules"));
+    }
+
+    [Fact]
+    public async Task AtlassianResume_UsesMatchingLegacyCheckpoint()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            var (checkpointStore, resumeStore) = CreateStores(directory);
+            var drive = new UncalledDrive();
+            var connector = new SingleDriveConnector(drive, "Atlassian");
+            var rules = CliResumeIdentity.CreateRuleFingerprint(null);
+            var legacyFingerprint = Assert.Single(
+                CliResumeIdentity.GetCompatibleRuleFingerprints("Atlassian", null, rules),
+                option => option.Release == "v0.1.68").Fingerprint;
+            var scope = CliResumeIdentity.CreateConnectorScope(
+                "Atlassian", new Dictionary<string, string>(), string.Empty, legacyFingerprint, false, null);
+            checkpointStore.SetRemoteDriveToken($"{scope}:{drive.ConnectionId}", "legacy-token");
+
+            var exit = await CliScanRunner.RunConnectorScanAsync(
+                "Atlassian", [], includeBinary: false, enumerateOnly: false, rulesPath: null,
+                connectorOverride: connector, fullScan: false, showBanner: false,
+                checkpointStoreOverride: checkpointStore, resumeStoreOverride: resumeStore);
+
+            Assert.Equal(CliExitCodes.Success, exit);
+            Assert.Equal("legacy-token", drive.LastDeltaToken);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AtlassianResume_UsesLegacyJournalWithoutSourceCheckpoint()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            var (checkpointStore, resumeStore) = CreateStores(directory);
+            var drive = new UncalledDrive();
+            var legacyFingerprint = Assert.Single(
+                CliResumeIdentity.GetCompatibleRuleFingerprints("Atlassian", null, CliResumeIdentity.CreateRuleFingerprint(null)),
+                option => option.Release == "v0.1.68").Fingerprint;
+            var scope = CliResumeIdentity.CreateConnectorScope(
+                "Atlassian", new Dictionary<string, string>(), string.Empty, legacyFingerprint, false, null);
+            var key = $"{scope}:{drive.ConnectionId}";
+            await using (var journal = resumeStore.OpenSession($"remote:{key}", resume: false))
+            {
+                await journal.MarkRemoteCompletedAsync(drive.ConnectionId, "item", "/item", 1,
+                    _ => Task.CompletedTask, CancellationToken.None);
+                await journal.CommitAsync(_ => Task.CompletedTask, CancellationToken.None);
+            }
+
+            var exit = await CliScanRunner.RunConnectorScanAsync(
+                "Atlassian", [], includeBinary: false, enumerateOnly: false, rulesPath: null,
+                connectorOverride: new SingleDriveConnector(drive, "Atlassian"), fullScan: false, showBanner: false,
+                checkpointStoreOverride: checkpointStore, resumeStoreOverride: resumeStore);
+
+            Assert.Equal(CliExitCodes.Success, exit);
+            Assert.True(drive.WasScanned);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public void LegacyCheckpointFile_RemainsReadableWithoutJournalIndex()
     {
@@ -173,10 +261,10 @@ public sealed class CliResumeValidationTests
             new CliResumeStore(configuration, NullLogger<CliResumeStore>.Instance));
     }
 
-    private sealed class SingleDriveConnector(UncalledDrive drive) : IConnector
+    private sealed class SingleDriveConnector(UncalledDrive drive, string providerName = "TestResume") : IConnector
     {
         public bool WasDiscovered { get; private set; }
-        public string ProviderName => "TestResume";
+        public string ProviderName => providerName;
         public Task InitializeAsync(Dictionary<string, string> configuration, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
         public Task<IEnumerable<IRemoteDrive>> GetDrivesAsync(CancellationToken cancellationToken = default)
@@ -189,6 +277,7 @@ public sealed class CliResumeValidationTests
     private sealed class UncalledDrive : IRemoteDrive
     {
         public bool WasScanned { get; private set; }
+        public string? LastDeltaToken { get; private set; }
         public string Id { get; } = Guid.NewGuid().ToString("N");
         public string Name => "No checkpoint";
         public string ConnectionId => $"test-resume://{Id}";
@@ -200,6 +289,7 @@ public sealed class CliResumeValidationTests
             string? deltaToken, CancellationToken cancellationToken = default)
         {
             WasScanned = true;
+            LastDeltaToken = deltaToken;
             return Task.FromResult(((IEnumerable<IRemoteFile>)[], "token"));
         }
     }

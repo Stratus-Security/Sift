@@ -643,6 +643,12 @@ internal readonly record struct CliResumeFingerprint(ulong First, ulong Second);
 
 internal static class CliResumeIdentity
 {
+    // The published Windows x64 0.1.68 and 0.1.72 binaries used Core's build ID for
+    // bundled rules. Only accept those IDs while the actual bundled rules match.
+    internal const string BundledRulesFromLegacyReleases = "2aaaeea92969a64e0cc111d4b3da6b112c8c41903babdddab99841ce33ff1260";
+    private const string WindowsRelease0168RuleFingerprint = "3eb2436cfd814213b3a0fe637ca3a92f";
+    private const string WindowsRelease0172RuleFingerprint = "76bfef42f3534acf87f5384f26e9f149";
+
     internal static string Hash(string value)
     {
         var bytes = Encoding.UTF8.GetBytes(value);
@@ -679,7 +685,21 @@ internal static class CliResumeIdentity
     {
         if (string.IsNullOrWhiteSpace(rulesPath))
         {
-            return typeof(Stratus.Sift.Core.Models.Classifier).Assembly.ManifestModule.ModuleVersionId.ToString("N");
+            using var bundledHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            // Bump this version when scanner behavior changes require a fresh pass.
+            Append(bundledHash, "bundled-rules-v1");
+            var assembly = typeof(Stratus.Sift.Core.Models.Classifier).Assembly;
+            foreach (var resource in CliRuleCatalogLoader.GetBundledResourceNames(assembly))
+            {
+                Append(bundledHash, resource);
+                using var stream = assembly.GetManifestResourceStream(resource)
+                    ?? throw new InvalidOperationException($"Embedded resource '{resource}' was not found.");
+                using var buffer = new MemoryStream();
+                stream.CopyTo(buffer);
+                var text = Encoding.UTF8.GetString(buffer.ToArray()).Replace("\r\n", "\n").Replace('\r', '\n');
+                bundledHash.AppendData(Encoding.UTF8.GetBytes(text));
+            }
+            return Convert.ToHexString(bundledHash.GetHashAndReset()).ToLowerInvariant();
         }
 
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -692,6 +712,23 @@ internal static class CliResumeIdentity
         }
 
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    internal static IReadOnlyList<(string Fingerprint, string? Release)> GetCompatibleRuleFingerprints(
+        string providerName, string? rulesPath, string currentFingerprint)
+    {
+        if (!providerName.Equals(Stratus.Sift.Core.CommonConstants.ConnectorProviders.Atlassian, StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrWhiteSpace(rulesPath)
+            || currentFingerprint != BundledRulesFromLegacyReleases)
+        {
+            return [(currentFingerprint, null)];
+        }
+
+        return [
+            (currentFingerprint, null),
+            (WindowsRelease0172RuleFingerprint, "v0.1.72"),
+            (WindowsRelease0168RuleFingerprint, "v0.1.68")
+        ];
     }
 
     internal static string CreateFilesystemScope(

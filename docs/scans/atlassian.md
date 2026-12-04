@@ -72,7 +72,7 @@ After the run, clear the token from the terminal session: `Remove-Item Env:ATLAS
 
 ### Resume
 
-Repeat the scan command with `--resume`. Jira saves an update time and search page per project; Confluence saves update times and page or blog positions per space. Unfinished pages may replay, while completed items are skipped. With bundled rules, an updated binary may not match saved progress.
+Repeat the scan command with `--resume`. Jira saves an update time and search page per project; Confluence saves update times and page or blog positions per space. Unfinished pages may replay, while completed items are skipped. Bundled-rule changes invalidate progress; matching Windows x64 v0.1.68 and v0.1.72 checkpoints are supported.
 
 ## Existing OAuth access token
 

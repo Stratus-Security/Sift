@@ -37,7 +37,7 @@ A new scan replaces its output file; a resumed scan appends to it.
 
 ### Resume
 
-Sift walks the folder again and skips files with a durable result and unchanged path, size, and modification time. Changed or unfinished files are scanned again; if nothing was saved, `--resume` fails. With bundled rules, an updated binary may not match saved progress.
+Sift walks the folder again and skips files with a durable result and unchanged path, size, and modification time. Changed or unfinished files are scanned again; if nothing was saved, `--resume` fails. Bundled-rule changes invalidate progress; older binary checkpoints may not match.
 
 ## Troubleshooting
 

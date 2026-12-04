@@ -54,6 +54,7 @@
 
 ### Network scans and resume
 
+- Keep bundled-rule resume keys stable across rebuilds when rules are unchanged, and recover matching Atlassian Windows x64 v0.1.68 and v0.1.72 checkpoints.
 - Honor the complete UNC folder path supplied to `network --device` (`-d`) instead of scanning its entire share. Keep nested targets separate in resume state and preserve the folder suffix when rewriting hosts through custom DNS.
 - Match literal path separators in wildcard directory ignores, including full UNC paths with Japanese names.
 - Make full UNC ignores tolerate short hostnames and FQDNs in either direction without conflating different explicit domains, shares or IP addresses. Normalize extended UNC paths and canonically equivalent Unicode text.

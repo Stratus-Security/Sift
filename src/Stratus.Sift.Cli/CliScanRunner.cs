@@ -76,23 +76,27 @@ internal static class CliScanRunner
 
         var scanOptions = CreateScanOptions(includeBinary, llmOptions);
         CliContentOptions.Apply(scanOptions, session.Host.Services.GetRequiredService<IConfiguration>(), config);
-        string GetConnectorScope() => CliResumeIdentity.CreateConnectorScope(
+        var ruleFingerprints = CliResumeIdentity.GetCompatibleRuleFingerprints(
+            providerName, rulesPath, session.RuleFingerprint);
+        string GetConnectorScope(string ruleFingerprint) => CliResumeIdentity.CreateConnectorScope(
             providerName,
             config,
             connector is IConnectorCheckpointScopeProvider scopeProvider ? scopeProvider.CheckpointScope : string.Empty,
-            session.RuleFingerprint,
+            ruleFingerprint,
             includeBinary,
             llmOptions,
             scanOptions);
+        (string Scope, string? Release)[] GetConnectorScopes() => ruleFingerprints
+            .Select(option => (GetConnectorScope(option.Fingerprint), option.Release)).ToArray();
 
         if (!fullScan && !enumerateOnly
             && (connector is not IConnectorCheckpointScopeProvider provider || provider.IsCheckpointScopeStable))
         {
             try
             {
-                var earlyScope = GetConnectorScope();
-                if (!checkpointStore.HasRemoteDriveTokenForScope(earlyScope)
-                    && !checkpointStore.GetRemoteJournalHashes(earlyScope).Any(resumeStore.HasDurableItemsByHash)
+                if (!GetConnectorScopes().Any(candidate =>
+                        checkpointStore.HasRemoteDriveTokenForScope(candidate.Scope)
+                        || checkpointStore.GetRemoteJournalHashes(candidate.Scope).Any(resumeStore.HasDurableItemsByHash))
                     && !resumeStore.HasUnindexedJournals(checkpointStore.GetAllRemoteJournalHashes()))
                 {
                     return FailMissingResume(display, $"no saved checkpoint or completed items match this {connector.ProviderName} scan");
@@ -160,7 +164,7 @@ internal static class CliScanRunner
         }
 
         // Delegated connectors may identify the authenticated principal during discovery.
-        var connectorScope = GetConnectorScope();
+        var connectorScope = GetConnectorScope(session.RuleFingerprint);
 
         var remoteDriveScanner = session.Host.Services.GetRequiredService<RemoteDriveScanner>();
         display.SetTotalDrives(drives.Count);
@@ -174,19 +178,32 @@ internal static class CliScanRunner
         {
             var checkpointCount = 0;
             var journalCount = 0;
+            string? legacyRelease = null;
             try
             {
-                foreach (var drive in drives)
+                foreach (var candidate in GetConnectorScopes())
                 {
-                    var key = GetRemoteCheckpointKey(connectorScope, drive);
-                    if (!string.IsNullOrWhiteSpace(checkpointStore.GetRemoteDriveToken(key)))
+                    checkpointCount = 0;
+                    journalCount = 0;
+                    journalKeys.Clear();
+                    foreach (var drive in drives)
                     {
-                        checkpointCount++;
+                        var key = GetRemoteCheckpointKey(candidate.Scope, drive);
+                        if (!string.IsNullOrWhiteSpace(checkpointStore.GetRemoteDriveToken(key)))
+                        {
+                            checkpointCount++;
+                        }
+                        else if (resumeStore.HasDurableItems($"remote:{key}"))
+                        {
+                            journalCount++;
+                            journalKeys.Add(key);
+                        }
                     }
-                    else if (resumeStore.HasDurableItems($"remote:{key}"))
+                    if (checkpointCount + journalCount > 0)
                     {
-                        journalCount++;
-                        journalKeys.Add(key);
+                        connectorScope = candidate.Scope;
+                        legacyRelease = candidate.Release;
+                        break;
                     }
                 }
             }
@@ -198,6 +215,8 @@ internal static class CliScanRunner
             if (checkpointCount + journalCount == 0)
                 return FailMissingResume(display, $"no saved checkpoint or completed items match this {connector.ProviderName} scan");
 
+            if (legacyRelease != null)
+                display.WriteEvent($"Using compatible {legacyRelease} checkpoint with unchanged bundled rules.", ConsoleColor.Cyan);
             display.WriteEvent(
                 $"Resumed {connector.ProviderName} scan: {checkpointCount:N0} of {drives.Count:N0} drive(s) have source checkpoints; {journalCount:N0} have completed-item journals.",
                 ConsoleColor.Cyan);

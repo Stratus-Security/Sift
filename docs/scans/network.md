@@ -73,7 +73,7 @@ Failed files or folders remain pending and produce exit code `3` for an incomple
 
 ### Resume
 
-Repeat the scan command with `--resume`. Sift rediscovers shares, continues saved share positions where available, and retries unfinished work. On a repeated walk, completed files with matching size and timestamps are skipped. With bundled rules, an updated binary may not match saved progress.
+Repeat the scan command with `--resume`. Sift rediscovers shares, continues saved share positions where available, and retries unfinished work. On a repeated walk, completed files with matching size and timestamps are skipped. Bundled-rule changes invalidate progress; older binary checkpoints may not match.
 
 ## Troubleshooting
 
