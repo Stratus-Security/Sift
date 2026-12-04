@@ -31,7 +31,9 @@ internal static class CliScanRunner
         bool fullScan = DefaultFullScan,
         CancellationToken cancellationToken = default,
         bool showBanner = true,
-        bool insecure = false)
+        bool insecure = false,
+        CliCheckpointStore? checkpointStoreOverride = null,
+        CliResumeStore? resumeStoreOverride = null)
     {
         var effectiveOutputOptions = ResolveOutputOptions(outputOptions, fullScan);
         await using var display = new CliProgressDisplay(
@@ -40,8 +42,8 @@ internal static class CliScanRunner
             showBanner);
         await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, () => Program.CreateHost(insecure), cancellationToken);
         var throttleNotifications = session.Host.Services.GetRequiredService<ThrottleNotificationHub>();
-        var checkpointStore = session.Host.Services.GetRequiredService<CliCheckpointStore>();
-        var resumeStore = session.Host.Services.GetRequiredService<CliResumeStore>();
+        var checkpointStore = checkpointStoreOverride ?? session.Host.Services.GetRequiredService<CliCheckpointStore>();
+        var resumeStore = resumeStoreOverride ?? session.Host.Services.GetRequiredService<CliResumeStore>();
         display.AttachThrottleMonitor(throttleNotifications);
 
         var connectors = session.Host.Services.GetServices<IConnector>();
@@ -70,6 +72,36 @@ internal static class CliScanRunner
             display.IncrementErrors();
             display.Complete("Remote scan failed");
             return CliExitCodes.Failed;
+        }
+
+        var scanOptions = CreateScanOptions(includeBinary, llmOptions);
+        CliContentOptions.Apply(scanOptions, session.Host.Services.GetRequiredService<IConfiguration>(), config);
+        string GetConnectorScope() => CliResumeIdentity.CreateConnectorScope(
+            providerName,
+            config,
+            connector is IConnectorCheckpointScopeProvider scopeProvider ? scopeProvider.CheckpointScope : string.Empty,
+            session.RuleFingerprint,
+            includeBinary,
+            llmOptions,
+            scanOptions);
+
+        if (!fullScan && !enumerateOnly
+            && (connector is not IConnectorCheckpointScopeProvider provider || provider.IsCheckpointScopeStable))
+        {
+            try
+            {
+                var earlyScope = GetConnectorScope();
+                if (!checkpointStore.HasRemoteDriveTokenForScope(earlyScope)
+                    && !checkpointStore.GetRemoteJournalHashes(earlyScope).Any(resumeStore.HasDurableItemsByHash)
+                    && !resumeStore.HasUnindexedJournals(checkpointStore.GetAllRemoteJournalHashes()))
+                {
+                    return FailMissingResume(display, $"no saved checkpoint or completed items match this {connector.ProviderName} scan");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return FailMissingResume(display, $"could not read saved {connector.ProviderName} resume state: {GetErrorMessage(ex)}");
+            }
         }
 
         display.SetPhase($"Discovering {connector.ProviderName} drives");
@@ -127,19 +159,8 @@ internal static class CliScanRunner
             return display.ErrorCount > 0 ? CliExitCodes.Partial : CliExitCodes.Success;
         }
 
-        // Discovery normally performs the first authenticated request. Resolve the
-        // account-bound checkpoint scope afterwards so interactive connectors can
-        // identify the principal without starting authentication during setup.
-        var scanOptions = CreateScanOptions(includeBinary, llmOptions);
-        CliContentOptions.Apply(scanOptions, session.Host.Services.GetRequiredService<IConfiguration>(), config);
-        var connectorScope = CliResumeIdentity.CreateConnectorScope(
-            providerName,
-            config,
-            connector is IConnectorCheckpointScopeProvider scopeProvider ? scopeProvider.CheckpointScope : string.Empty,
-            session.RuleFingerprint,
-            includeBinary,
-            llmOptions,
-            scanOptions);
+        // Delegated connectors may identify the authenticated principal during discovery.
+        var connectorScope = GetConnectorScope();
 
         var remoteDriveScanner = session.Host.Services.GetRequiredService<RemoteDriveScanner>();
         display.SetTotalDrives(drives.Count);
@@ -181,6 +202,9 @@ internal static class CliScanRunner
                 $"Resumed {connector.ProviderName} scan: {checkpointCount:N0} of {drives.Count:N0} drive(s) have source checkpoints; {journalCount:N0} have completed-item journals.",
                 ConsoleColor.Cyan);
         }
+
+        checkpointStore.RegisterRemoteDrives(
+            connectorScope, drives.Select(drive => GetRemoteCheckpointKey(connectorScope, drive)));
 
         var llmValidator = await CliLlmValidationSupport.CreateValidatorAsync(session.Host.Services, llmOptions, display, cancellationToken);
         display.SetPhase($"Scanning {connector.ProviderName}");

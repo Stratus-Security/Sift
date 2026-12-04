@@ -64,6 +64,16 @@ internal sealed class CliResumeStore
         return CliResumeSession.HasDurableItems(GetJournalPath(scope), _maxJournalBytes);
     }
 
+    public bool HasDurableItemsByHash(string hash)
+        => hash.Length == 32 && hash.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f')
+           && CliResumeSession.HasDurableItems(Path.Combine(_directoryPath, $"{hash}.bin"), _maxJournalBytes);
+
+    // Older scans have no connector-scope index. Their journals must still be
+    // checked against discovered drives rather than rejected during preflight.
+    public bool HasUnindexedJournals(IReadOnlySet<string> indexedHashes)
+        => Directory.Exists(_directoryPath) && Directory.EnumerateFiles(_directoryPath, "*.bin")
+            .Any(path => !indexedHashes.Contains(Path.GetFileNameWithoutExtension(path)));
+
     private string GetJournalPath(string scope)
         => Path.Combine(_directoryPath, $"{CliResumeIdentity.Hash(scope)}.bin");
 

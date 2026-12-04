@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace Stratus.Sift.Cli;
 
 /// <summary>
-/// Persists only scanner continuation tokens under source- and credential-scoped opaque keys.
+/// Persists scanner continuation tokens and opaque journal lookup hashes under scoped keys.
 /// It deliberately contains no credentials, agent identity, enrolment, tenant, command, or
 /// management state.
 /// </summary>
@@ -17,6 +17,7 @@ internal sealed class CliCheckpointStore
     };
 
     private readonly Dictionary<string, string> _remoteDriveTokens;
+    private readonly Dictionary<string, HashSet<string>> _remoteJournalHashesByScope;
     private readonly ILogger<CliCheckpointStore> _logger;
     private readonly string _filePath;
     private readonly object _sync = new();
@@ -32,7 +33,14 @@ internal sealed class CliCheckpointStore
                 "Stratus",
                 "ContentScanner",
                 "checkpoints.json");
-        _remoteDriveTokens = Load();
+        var state = Load();
+        _remoteDriveTokens = new Dictionary<string, string>(
+            state?.RemoteDriveTokens ?? new Dictionary<string, string>(), StringComparer.Ordinal);
+        _remoteJournalHashesByScope = (state?.RemoteJournalHashesByScope ?? new Dictionary<string, string[]>())
+            .ToDictionary(
+                pair => pair.Key,
+                pair => (pair.Value ?? []).Where(IsJournalHash).ToHashSet(StringComparer.Ordinal),
+                StringComparer.Ordinal);
     }
 
     public string? GetRemoteDriveToken(string driveId)
@@ -42,6 +50,55 @@ internal sealed class CliCheckpointStore
             return _remoteDriveTokens.TryGetValue(driveId, out var token) ? token : null;
         }
     }
+
+    public bool HasRemoteDriveTokenForScope(string scope)
+    {
+        var prefix = scope + ":";
+        lock (_sync)
+        {
+            return _remoteDriveTokens.Any(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(pair.Value));
+        }
+    }
+
+    public IReadOnlyList<string> GetRemoteJournalHashes(string scope)
+    {
+        lock (_sync)
+        {
+            return _remoteJournalHashesByScope.TryGetValue(scope, out var hashes) ? hashes.ToArray() : [];
+        }
+    }
+
+    public IReadOnlySet<string> GetAllRemoteJournalHashes()
+    {
+        lock (_sync)
+        {
+            return _remoteJournalHashesByScope.Values.SelectMany(hashes => hashes).ToHashSet(StringComparer.Ordinal);
+        }
+    }
+
+    public void RegisterRemoteDrives(string scope, IEnumerable<string> checkpointKeys)
+    {
+        lock (_sync)
+        {
+            if (!_remoteJournalHashesByScope.TryGetValue(scope, out var hashes))
+            {
+                hashes = new HashSet<string>(StringComparer.Ordinal);
+                _remoteJournalHashesByScope.Add(scope, hashes);
+            }
+
+            var changed = false;
+            foreach (var key in checkpointKeys)
+            {
+                changed |= hashes.Add(CliResumeIdentity.Hash($"remote:{key}"));
+            }
+            if (changed) Save();
+        }
+    }
+
+    private static bool IsJournalHash(string? value)
+        => value is { Length: 32 }
+           && value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     public void SetRemoteDriveToken(string driveId, string token)
     {
@@ -68,26 +125,24 @@ internal sealed class CliCheckpointStore
         }
     }
 
-    private Dictionary<string, string> Load()
+    private CliCheckpointState? Load()
     {
         try
         {
             if (!File.Exists(_filePath))
             {
-                return new Dictionary<string, string>(StringComparer.Ordinal);
+                return null;
             }
 
             var state = JsonSerializer.Deserialize(
                 File.ReadAllText(_filePath),
                 CliJsonContext.Default.CliCheckpointState);
-            return new Dictionary<string, string>(
-                state?.RemoteDriveTokens ?? new Dictionary<string, string>(),
-                StringComparer.Ordinal);
+            return state;
         }
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Could not read scanner checkpoints from {Path}", _filePath);
-            return new Dictionary<string, string>(StringComparer.Ordinal);
+            return null;
         }
     }
 
@@ -100,7 +155,10 @@ internal sealed class CliCheckpointStore
             Directory.CreateDirectory(directory);
 
             var temporaryPath = _filePath + ".tmp";
-            var state = new CliCheckpointState(new Dictionary<string, string>(_remoteDriveTokens));
+            var state = new CliCheckpointState(
+                new Dictionary<string, string>(_remoteDriveTokens),
+                _remoteJournalHashesByScope.ToDictionary(
+                    pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.Ordinal));
             File.WriteAllText(temporaryPath, JsonSerializer.Serialize(state, CliJsonContext.Default.CliCheckpointState));
 
             if (!OperatingSystem.IsWindows())
@@ -120,4 +178,6 @@ internal sealed class CliCheckpointStore
 
 }
 
-internal sealed record CliCheckpointState(Dictionary<string, string> RemoteDriveTokens);
+internal sealed record CliCheckpointState(
+    Dictionary<string, string> RemoteDriveTokens,
+    Dictionary<string, string[]>? RemoteJournalHashesByScope = null);

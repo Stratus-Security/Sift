@@ -7,4 +7,7 @@ namespace Stratus.Sift.Connectors.Interfaces;
 public interface IConnectorCheckpointScopeProvider
 {
     string CheckpointScope { get; }
+
+    // Delegated connectors may learn the authenticated principal on their first request.
+    bool IsCheckpointScopeStable => true;
 }

@@ -147,6 +147,7 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
     public string CheckpointScope => !string.IsNullOrWhiteSpace(_checkpointScope)
         ? _checkpointScope
         : throw new InvalidOperationException("The Microsoft 365 connector has not been initialized.");
+    public bool IsCheckpointScopeStable { get; private set; }
 
     public async Task InitializeAsync(Dictionary<string, string> config, CancellationToken cancellationToken = default)
     {
@@ -158,6 +159,7 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
         _cloud = Microsoft365Cloud.Resolve(config.GetValueOrDefault("Cloud"));
         _sharePointRestRootUrl = null;
         _checkpointScope = string.Empty;
+        IsCheckpointScopeStable = false;
         _tenantId = config.GetValueOrDefault("TenantId") ?? string.Empty;
         var clientId = config.GetValueOrDefault("ClientId") ?? string.Empty;
         var clientSecret = config.GetValueOrDefault("ClientSecret") ?? string.Empty;
@@ -206,6 +208,7 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
                     clientSecret,
                     _cloud.GraphRoot.AbsoluteUri,
                     config.GetValueOrDefault("CertificatePath") ?? string.Empty);
+                IsCheckpointScopeStable = true;
                 break;
 
             case SharePointAuthenticationMode.DeviceCode:
@@ -1577,6 +1580,7 @@ public partial class SharePointConnector : IConnector, IConnectorDiscoveryReport
     private void UpdateDelegatedCheckpointScope(string accessToken)
     {
         _checkpointScope = CreateDelegatedCheckpointScope(accessToken);
+        IsCheckpointScopeStable = true;
         if (TryGetTenantIdFromAccessToken(accessToken, out var tenantId)
             && !string.IsNullOrWhiteSpace(tenantId))
         {
