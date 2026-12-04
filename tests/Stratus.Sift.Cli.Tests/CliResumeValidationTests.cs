@@ -118,6 +118,7 @@ public sealed class CliResumeValidationTests
     [Theory]
     [InlineData("v0.1.68", "067f4fcebedfb07ed4df6b40a16d80dbe409b46f8e6f6f720f7f71abbab939a4")]
     [InlineData("v0.1.72", "514d6578a49eabaf8c0928849108aadfebc6e45160a5483bd787dc5f01ca4918")]
+    [InlineData("v0.1.73", "531ea20b6b90b4cf783dacf8611895d100b24a853b58b56106a2cb8011bfcd7e")]
     public void AtlassianLegacyScope_MatchesPublishedWindowsX64Release(string release, string expectedScope)
     {
         var rules = CliResumeIdentity.CreateRuleFingerprint(null);
@@ -134,6 +135,7 @@ public sealed class CliResumeValidationTests
 
         Assert.Equal(expectedScope, CliResumeIdentity.CreateConnectorScope(
             "Atlassian", config, "61a876944ed3f91eaf566d0e73d132b9", fingerprint, false, null));
+        Assert.True(CliResumeIdentity.RulesMatch(fingerprint, rules));
         Assert.Single(CliResumeIdentity.GetCompatibleRuleFingerprints("Atlassian", null, "changed-rules"));
     }
 

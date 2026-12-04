@@ -5,6 +5,7 @@
 ### Saved scan resume
 
 - Add `sift resume` and `sift resume --list` to reopen saved scans by short ID, restore scan settings, and export earlier and new findings together. Continue with changed rules after confirmation, or register matching legacy checkpoints using the original command with `--resume`.
+- Recognize the Windows x64 v0.1.73 bundled-rule checkpoint ID so interrupted Atlassian scans can resume from that release.
 
 ### SMB scan stalls
 
