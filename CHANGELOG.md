@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Rule matching
+
+- Add an offline rule editor with .NET regex validation, live testing, and ruleset import and export.
+- Use .NET regex by default for every detection target. Bundled rules keep their existing matches. See [upgrading custom rules](README.md#upgrading-custom-rules).
+
 ### Saved scan resume
 
 - Add `sift resume` and `sift resume --list` to reopen saved scans by short ID, restore scan settings, and export earlier and new findings together. Continue with changed rules after confirmation, or register matching legacy checkpoints using the original command with `--resume`.

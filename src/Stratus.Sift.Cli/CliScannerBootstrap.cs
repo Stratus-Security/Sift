@@ -14,7 +14,8 @@ internal sealed class CliScannerSession : IAsyncDisposable
         ClassifierOptimizer optimizer,
         Dictionary<Guid, List<Policy>> policyMap,
         List<IgnoreRule> ignoreRules,
-        string ruleFingerprint)
+        string ruleFingerprint,
+        string? legacyCustomRuleFingerprint)
     {
         Host = host;
         Optimizer = optimizer;
@@ -22,6 +23,7 @@ internal sealed class CliScannerSession : IAsyncDisposable
         IgnoreRules = ignoreRules;
         Plan = ScannerExecutionPlan.Create(optimizer, policyMap, ignoreRules);
         RuleFingerprint = ruleFingerprint;
+        LegacyCustomRuleFingerprint = legacyCustomRuleFingerprint;
     }
 
     public IHost Host { get; }
@@ -30,6 +32,7 @@ internal sealed class CliScannerSession : IAsyncDisposable
     public List<IgnoreRule> IgnoreRules { get; }
     public ScannerExecutionPlan Plan { get; }
     public string RuleFingerprint { get; }
+    public string? LegacyCustomRuleFingerprint { get; }
 
     public async ValueTask DisposeAsync()
     {
@@ -66,12 +69,17 @@ internal static class CliScannerBootstrap
             var optimizer = new ClassifierOptimizer();
             optimizer.LoadClassifiers(classifiers);
 
+            var fileFingerprint = CliResumeIdentity.CreateRuleFingerprint(rulesPath);
+            var fingerprint = string.IsNullOrWhiteSpace(rulesPath)
+                ? fileFingerprint
+                : CliResumeIdentity.ApplyMetadataRegexVersion(fileFingerprint, catalog.Classifiers);
             return new CliScannerSession(
                 host,
                 optimizer,
                 BuildPolicyMap(policies),
                 ignoreRules,
-                CliResumeIdentity.CreateRuleFingerprint(rulesPath));
+                fingerprint,
+                fingerprint == fileFingerprint ? null : fileFingerprint);
         }
         catch
         {

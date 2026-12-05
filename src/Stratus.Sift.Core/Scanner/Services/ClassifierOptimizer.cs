@@ -34,7 +34,9 @@ public class ClassifierOptimizer
     private readonly Dictionary<string, List<Classifier>> _shareNameClassifiers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<Classifier>> _shareNameClassifiersCaseSensitive = new(StringComparer.Ordinal);
     private readonly List<(Regex Regex, Classifier Classifier)> _regexFilenameClassifiers = new();
+    private readonly List<(Regex Regex, Classifier Classifier)> _regexExtensionClassifiers = new();
     private readonly List<(Regex Regex, Classifier Classifier)> _regexDirectoryNameClassifiers = new();
+    private readonly List<(Regex Regex, Classifier Classifier)> _regexShareNameClassifiers = new();
     private readonly List<(string Prefix, Classifier Classifier)> _pathClassifiers = new();
     private readonly List<(string Prefix, Classifier Classifier)> _pathClassifiersCaseSensitive = new();
     private readonly List<(Regex Regex, Classifier Classifier)> _regexPathClassifiers = new();
@@ -71,7 +73,9 @@ public class ClassifierOptimizer
         _shareNameClassifiers.Clear();
         _shareNameClassifiersCaseSensitive.Clear();
         _regexFilenameClassifiers.Clear();
+        _regexExtensionClassifiers.Clear();
         _regexDirectoryNameClassifiers.Clear();
+        _regexShareNameClassifiers.Clear();
         _pathClassifiers.Clear();
         _pathClassifiersCaseSensitive.Clear();
         _regexPathClassifiers.Clear();
@@ -184,78 +188,51 @@ public class ClassifierOptimizer
 
     private void OptimizeDetection(Classifier classifier, ClassifierMatch match)
     {
-        switch (match.Target)
+        if (!match.IsLiteral)
         {
-            case RuleTarget.FileName:
+            var regexBucket = match.Target switch
+            {
+                RuleTarget.FileName => _regexFilenameClassifiers,
+                RuleTarget.FileExtension => _regexExtensionClassifiers,
+                RuleTarget.DirectoryName => _regexDirectoryNameClassifiers,
+                RuleTarget.ShareName => _regexShareNameClassifiers,
+                RuleTarget.DirectoryPath => _regexPathClassifiers,
+                _ => null
+            };
+            if (regexBucket is not null)
+            {
                 foreach (var pattern in match.Patterns)
-                {
-                    if (!match.IsLiteral && ClassifierConventions.LooksLikeRegexPattern(pattern))
-                    {
-                        var regex = GetOrAddSafeRegex(pattern, match.CaseSensitive);
-                        _regexFilenameClassifiers.Add((regex, classifier));
-                    }
-                    else
-                    {
-                        var bucket = match.CaseSensitive ? _filenameClassifiersCaseSensitive : _filenameClassifiers;
-                        if (!bucket.ContainsKey(pattern)) bucket[pattern] = new List<Classifier>();
-                        bucket[pattern].Add(classifier);
-                    }
-                }
-                break;
-            case RuleTarget.FileExtension:
-                foreach (var pattern in match.Patterns)
-                {
-                    var ext = pattern.TrimStart('*');
-                    var bucket = match.CaseSensitive ? _extensionClassifiersCaseSensitive : _extensionClassifiers;
-                    if (!bucket.ContainsKey(ext)) bucket[ext] = new List<Classifier>();
-                    bucket[ext].Add(classifier);
-                }
-                break;
-            case RuleTarget.DirectoryName:
-                foreach (var pattern in match.Patterns)
-                {
-                    if (!match.IsLiteral && ClassifierConventions.LooksLikeRegexPattern(pattern))
-                    {
-                        var regex = GetOrAddSafeRegex(pattern, match.CaseSensitive);
-                        _regexDirectoryNameClassifiers.Add((regex, classifier));
-                    }
-                    else
-                    {
-                        var bucket = match.CaseSensitive ? _directoryNameClassifiersCaseSensitive : _directoryNameClassifiers;
-                        if (!bucket.ContainsKey(pattern)) bucket[pattern] = new List<Classifier>();
-                        bucket[pattern].Add(classifier);
-                    }
-                }
-                break;
-            case RuleTarget.ShareName:
-                foreach (var pattern in match.Patterns)
-                {
-                    var bucket = match.CaseSensitive ? _shareNameClassifiersCaseSensitive : _shareNameClassifiers;
-                    if (!bucket.ContainsKey(pattern)) bucket[pattern] = new List<Classifier>();
-                    bucket[pattern].Add(classifier);
-                }
-                break;
-            case RuleTarget.DirectoryPath:
-                foreach (var pattern in match.Patterns)
-                {
-                    if (!match.IsLiteral && ClassifierConventions.LooksLikeRegexPattern(pattern))
-                    {
-                        var regex = GetOrAddSafeRegex(pattern, match.CaseSensitive);
-                        _regexPathClassifiers.Add((regex, classifier));
-                    }
-                    else
-                    {
-                        if (match.CaseSensitive)
-                        {
-                            _pathClassifiersCaseSensitive.Add((pattern, classifier));
-                        }
-                        else
-                        {
-                            _pathClassifiers.Add((pattern, classifier));
-                        }
-                    }
-                }
-                break;
+                    regexBucket.Add((GetOrAddSafeRegex(pattern, match.CaseSensitive), classifier));
+            }
+            return;
+        }
+
+        if (match.Target == RuleTarget.DirectoryPath)
+        {
+            var paths = match.CaseSensitive ? _pathClassifiersCaseSensitive : _pathClassifiers;
+            foreach (var pattern in match.Patterns) paths.Add((pattern, classifier));
+            return;
+        }
+
+        var bucket = match.Target switch
+        {
+            RuleTarget.FileName => match.CaseSensitive ? _filenameClassifiersCaseSensitive : _filenameClassifiers,
+            RuleTarget.FileExtension => match.CaseSensitive ? _extensionClassifiersCaseSensitive : _extensionClassifiers,
+            RuleTarget.DirectoryName => match.CaseSensitive ? _directoryNameClassifiersCaseSensitive : _directoryNameClassifiers,
+            RuleTarget.ShareName => match.CaseSensitive ? _shareNameClassifiersCaseSensitive : _shareNameClassifiers,
+            _ => null
+        };
+        if (bucket is null) return;
+
+        foreach (var pattern in match.Patterns)
+        {
+            var key = match.Target == RuleTarget.FileExtension ? pattern.TrimStart('*') : pattern;
+            if (!bucket.TryGetValue(key, out var rules))
+            {
+                rules = [];
+                bucket[key] = rules;
+            }
+            rules.Add(classifier);
         }
     }
 
@@ -544,6 +521,12 @@ public class ClassifierOptimizer
             foreach (var r in caseSensitiveExtensionRules) yield return new MetadataMatch(r, RuleTarget.FileExtension, path, true);
         }
 
+        foreach (var (regex, rule) in _regexExtensionClassifiers)
+        {
+            if (TryIsMatch(regex, ext, rule))
+                yield return new MetadataMatch(rule, RuleTarget.FileExtension, path, false);
+        }
+
         foreach (var (directoryName, directoryPath) in GetDirectoryNames(path))
         {
             if (_directoryNameClassifiers.TryGetValue(directoryName, out var directoryRules))
@@ -568,16 +551,25 @@ public class ClassifierOptimizer
         if (path.StartsWith(@"\\"))
         {
             var share = GetShareName(path);
-            if (!string.IsNullOrEmpty(share) && _shareNameClassifiers.TryGetValue(share, out var shareRules))
+            if (!string.IsNullOrEmpty(share))
             {
-                var shareRoot = GetShareRoot(path);
-                foreach (var r in shareRules) yield return new MetadataMatch(r, RuleTarget.ShareName, shareRoot, true);
-            }
+                if (_shareNameClassifiers.TryGetValue(share, out var shareRules))
+                {
+                    var shareRoot = GetShareRoot(path);
+                    foreach (var r in shareRules) yield return new MetadataMatch(r, RuleTarget.ShareName, shareRoot, true);
+                }
 
-            if (!string.IsNullOrEmpty(share) && _shareNameClassifiersCaseSensitive.TryGetValue(share, out var caseSensitiveShareRules))
-            {
-                var shareRoot = GetShareRoot(path);
-                foreach (var r in caseSensitiveShareRules) yield return new MetadataMatch(r, RuleTarget.ShareName, shareRoot, true);
+                if (_shareNameClassifiersCaseSensitive.TryGetValue(share, out var caseSensitiveShareRules))
+                {
+                    var shareRoot = GetShareRoot(path);
+                    foreach (var r in caseSensitiveShareRules) yield return new MetadataMatch(r, RuleTarget.ShareName, shareRoot, true);
+                }
+
+                foreach (var (regex, rule) in _regexShareNameClassifiers)
+                {
+                    if (TryIsMatch(regex, share, rule))
+                        yield return new MetadataMatch(rule, RuleTarget.ShareName, GetShareRoot(path), false);
+                }
             }
         }
 

@@ -2,6 +2,7 @@
   "ReportFinding": false,
   "Name": "Unattend XML File",
   "Description": "Looks inside unattended installation files for embedded administrator or autologon passwords.",
+  "Severity": "Medium",
   "Matches": [
     {
       "Target": "FileName",

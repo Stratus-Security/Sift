@@ -106,6 +106,7 @@ public sealed class ZipArchiveScannerTests : IDisposable
             """
             {
               "Name": "ZIP secret",
+              "Severity": "Medium",
               "Matches": [
                 {
                   "Target": "Content",

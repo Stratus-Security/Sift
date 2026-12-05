@@ -94,7 +94,8 @@ internal static class CliScanRunner
         CliContentOptions.Apply(scanOptions, session.Host.Services.GetRequiredService<IConfiguration>(), run?.Saved?.Settings.Content ?? config);
         run?.SetContentOptions(CliContentOptions.Capture(scanOptions));
         var ruleFingerprints = CliResumeIdentity.GetCompatibleRuleFingerprints(
-            providerName, rulesPath, session.RuleFingerprint, includeLegacyCandidates: run?.AdoptLegacy == true);
+            providerName, rulesPath, session.RuleFingerprint, includeLegacyCandidates: run?.AdoptLegacy == true,
+            legacyCustomFingerprint: session.LegacyCustomRuleFingerprint);
         string GetConnectorScope(string ruleFingerprint) => CliResumeIdentity.CreateConnectorScope(
             providerName,
             config,
@@ -401,7 +402,7 @@ internal static class CliScanRunner
             string Scope(string fingerprint) => CliResumeIdentity.CreateFilesystemScope(
                 target, target.Value, fingerprint, includeBinary, llmOptions, credential, kerberos, dnsServer, legacyContent);
             var sourceId = Path.GetFullPath(target.Value);
-            var matchedRules = await SelectLegacyRulesAsync(run, session.RuleFingerprint,
+            var matchedRules = await SelectLegacyRulesAsync(run, session,
                 fingerprint => resumeStore.HasDurableItems(Scope(fingerprint)), display, cancellationToken);
             var source = run?.Source(sourceId, new(Scope(matchedRules))) ?? new CliSavedSource(Scope(matchedRules));
             if (!fullScan && !enumerateOnly)
@@ -613,7 +614,7 @@ internal static class CliScanRunner
                 llmOptions, credential, strictKerberos: !allowNtlmFallback, dnsServer, scanOptions);
             return $"filesystem-smb:{filesystemScope}:{drive.ConnectionId}";
         }
-        var matchedRules = await SelectLegacyRulesAsync(run, session.RuleFingerprint, fingerprint => discovery.Drives.Any(drive =>
+        var matchedRules = await SelectLegacyRulesAsync(run, session, fingerprint => discovery.Drives.Any(drive =>
         {
             var key = CheckpointKey(drive, fingerprint);
             return !string.IsNullOrWhiteSpace(checkpointStore.GetRemoteDriveToken(key)) || resumeStore.HasDurableItems(key);
@@ -802,7 +803,7 @@ internal static class CliScanRunner
             string ResumeScope(string root, string fingerprint) => CliResumeIdentity.CreateFilesystemScope(
                 target, root, fingerprint, includeBinary, llmOptions, credential,
                 strictKerberos, dnsServer, scanOptions);
-            var matchedRules = await SelectLegacyRulesAsync(run, session.RuleFingerprint,
+            var matchedRules = await SelectLegacyRulesAsync(run, session,
                 fingerprint => roots.Any(root => resumeStore.HasDurableItems(ResumeScope(root, fingerprint))), display, cancellationToken);
             var sources = roots.ToDictionary(root => root, root =>
             {
@@ -1005,11 +1006,13 @@ internal static class CliScanRunner
         }
     }
 
-    private static async Task<string> SelectLegacyRulesAsync(CliSavedScanRun? run, string currentRules,
+    private static async Task<string> SelectLegacyRulesAsync(CliSavedScanRun? run, CliScannerSession session,
         Func<string, bool> hasProgress, CliProgressDisplay display, CancellationToken cancellationToken)
     {
+        var currentRules = session.RuleFingerprint;
         if (run?.AdoptLegacy != true) return currentRules;
-        foreach (var (fingerprint, _) in CliResumeIdentity.GetCompatibleRuleFingerprints(string.Empty, null, currentRules, includeLegacyCandidates: true))
+        foreach (var (fingerprint, _) in CliResumeIdentity.GetCompatibleRuleFingerprints(
+            string.Empty, null, currentRules, includeLegacyCandidates: true, legacyCustomFingerprint: session.LegacyCustomRuleFingerprint))
         {
             if (!hasProgress(fingerprint)) continue;
             if (!CliResumeIdentity.RulesMatch(fingerprint, currentRules))

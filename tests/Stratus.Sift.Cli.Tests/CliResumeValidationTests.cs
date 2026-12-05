@@ -10,6 +10,41 @@ namespace Stratus.Sift.Cli.Tests;
 
 public sealed class CliResumeValidationTests
 {
+    [Theory]
+    [InlineData("pass", false, true)]
+    [InlineData("pass", true, false)]
+    [InlineData("^pass$", false, false)]
+    public async Task CustomMetadataRules_OnlyVersionCheckpointsWithChangedMatching(string pattern, bool literal, bool changed)
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "rule.json"), $$"""
+                {
+                  "Name": "Filename rule",
+                  "Severity": "Low",
+                  "Matches": [{ "Target": "FileName", "Patterns": ["{{pattern}}"], "IsLiteral": {{(literal ? "true" : "false")}} }]
+                }
+                """);
+            var original = CliResumeIdentity.CreateRuleFingerprint(directory);
+            await using var session = await CliScannerBootstrap.InitializeScannerAsync(directory, () => Program.CreateHost());
+
+            Assert.Equal(changed, original != session.RuleFingerprint);
+            Assert.Equal(changed ? original : null, session.LegacyCustomRuleFingerprint);
+            if (changed)
+            {
+                Assert.False(CliResumeIdentity.RulesMatch(original, session.RuleFingerprint));
+                Assert.Contains((original, null), CliResumeIdentity.GetCompatibleRuleFingerprints(
+                    "Atlassian", directory, session.RuleFingerprint, includeLegacyCandidates: true,
+                    legacyCustomFingerprint: session.LegacyCustomRuleFingerprint));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task SavedAtlassianResume_KeepsOldCheckpointAfterRuleChange()
     {

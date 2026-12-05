@@ -1,4 +1,4 @@
 [
-  { "Pattern": "IPC$", "MatchTarget": "ShareName", "Description": "Administrative Share", "IsEnabled": true },
-  { "Pattern": "PRINT$", "MatchTarget": "ShareName", "Description": "Administrative Share", "IsEnabled": true }
+  { "Pattern": "IPC$", "MatchTarget": "ShareName", "Description": "Administrative Share" },
+  { "Pattern": "PRINT$", "MatchTarget": "ShareName", "Description": "Administrative Share" }
 ]

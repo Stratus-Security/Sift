@@ -23,7 +23,7 @@ Sift checks names and supported text content by default. Add `--binary` to extra
 
 | Option | When to use it |
 | --- | --- |
-| `--rules C:\rules` | Use your JSON rule folder instead of bundled rules. |
+| `--rules <folder>` | Use a [custom rules folder](../../README.md#sifting-rules). |
 | `--threads 8 --max-read-mib-per-second 32` | Limit workers and aggregate read rate. |
 | `--resume` | Continue a run with the same path, rules, and output path. Fails if no saved progress matches. |
 

@@ -89,7 +89,7 @@ Throughput is unlimited by default, as used above. Resource limits can be set ex
 
 Add `--output findings.log` for a text report, or `--output findings.json --output-format json` for JSON. A new scan replaces the output file.
 
-`--enum-only` lists discovered roots without reading content. `--binary` extracts text from supported documents. `--rules <folder>` uses custom JSON rules. `--threads` and `--max-read-mib-per-second` limit filesystem scan load. `--llm-validate` uses a local Ollama model; normal scans do not require Ollama.
+`--enum-only` lists discovered roots without reading content. `--binary` extracts text from supported documents. `--rules <folder>` uses [custom JSON rules](#sifting-rules). `--threads` and `--max-read-mib-per-second` limit filesystem scan load. `--llm-validate` uses a local Ollama model; normal scans do not require Ollama.
 
 `--insecure` skips certificate validation for Sift's outbound HTTPS requests and Linux LDAPS discovery for that run. Prefer trusting the issuing CA. See each [scan guide](#run-a-scan) for source-specific options and `.\sift.exe <command> --help` for the complete flag list.
 
@@ -251,22 +251,15 @@ Sift is licensed under [AGPL-3.0-only](LICENSE). Report security problems throug
 
 ## Sifting rules
 
-Sift uses two kinds of JSON rules:
+Open the [Sift Rule Editor](docs/rule-editor.html) in your browser to edit, validate, and test rules offline. Load your own rules or choose **Load bundled rules** to start from the defaults.
 
-- A **sifting rule** describes what to find and how to report it.
-- An **ignore rule** skips known noise before Sift opens or scans it.
-
-The bundled catalogue lives under [`src/Stratus.Sift.Core/Defaults/Data`](src/Stratus.Sift.Core/Defaults/Data). It is usually easiest to copy a nearby example and change it.
-
-Pass a rule directory to any scan command with `--rules`:
+Export the ruleset, extract the ZIP, and pass its folder to `--rules`.
 
 ```powershell
 .\sift.exe local --path C:\Review --rules .\my-rules
 ```
 
-Sift reads every `.json` file below that directory. A file may contain one rule or an array of rules. File and folder names are only for organisation. Comments, trailing commas and case-insensitive property names are accepted.
-
-The custom directory is the complete catalogue for that scan. It replaces the bundled rules rather than adding to them. Include every sifting rule and ignore rule that you want to use. An ignore-only directory uses the bundled sifting rules and retains the custom ignore rules.
+Sift loads JSON files recursively, with one rule or an array per file. A folder with detection rules replaces the bundled catalogue. An ignore-only folder adds its ignores to the bundled rules.
 
 ### Example custom rule
 
@@ -290,11 +283,11 @@ Create `acme-token.json`:
     }
   ],
   "EnableLlmValidation": false,
-  "ExcludePaths": [ "**/test-fixtures/**" ]
+  "ExcludePaths": [ "*/test-fixtures/*", "*\\\\test-fixtures\\\\*" ]
 }
 ```
 
-A sifting rule requires only `Name` and `Matches`. Every other top-level field is optional. Every enabled rule reports its matches. Patterns within a rule are alternatives, so any matching pattern can produce a match.
+A sifting rule requires `Name`, `Severity`, and `Matches`, including in `SubRules`. Each match block requires `Target` and `Patterns`.
 
 | Field | Required | Purpose |
 | --- | --- | --- |
@@ -302,7 +295,7 @@ A sifting rule requires only `Name` and `Matches`. Every other top-level field i
 | `Matches` | Yes | One or more metadata or content match blocks. |
 | `FindingName` | No | Different name for the reported finding. The default is `Name`. |
 | `Description` | No | Short explanation of what the rule detects. |
-| `Severity` | No | `Info`, `Informational`, `Low`, `Medium`, `High`, or `Critical`. The default is `Medium`. |
+| `Severity` | Yes | Finding severity. Use `Informational`, `Low`, `Medium`, `High`, or `Critical`. Existing rules can use `Info` as an alias. |
 | `Enabled` | No | Enables the rule. The default is `true`. |
 | `Validator` | No | Built-in validation step used after a pattern matches. |
 | `EntropyThreshold` | No | Minimum Shannon entropy for the matched value. `0`, the default, disables this check. |
@@ -314,40 +307,40 @@ A sifting rule requires only `Name` and `Matches`. Every other top-level field i
 | `ReportFinding` | No | Set to `false` for a parent rule that only gates its `SubRules`. The default is `true`. |
 | `SubRules` | No | Second-stage rules evaluated after their parent matches. |
 
-Each item in `Matches` supports:
+### Match patterns
 
 | Field | Required | Purpose |
 | --- | --- | --- |
-| `Patterns` | Yes | One or more literal values or .NET regular expressions. |
-| `Target` | No | The part of the item to inspect. The default is `Content`. See the table below. |
-| `IsLiteral` | No | Treats patterns as plain text. The default is `false`, which uses regex for content patterns. |
+| `Patterns` | Yes | One or more alternatives. Any pattern can produce a match. |
+| `Target` | Yes | The part of the item to inspect. See the table below. |
+| `IsLiteral` | No | Defaults to `false`, which uses .NET regex on every target. Set to `true` to match plain text. |
 | `CaseSensitive` | No | Makes patterns and keywords case-sensitive. The default is `false`. |
-| `Keywords` | No | Fast prefilter for content rules. At least one keyword must be present before the regex runs. The regex must still match. |
-| `ExtensionProfile` | For content¹ | Named extension allowlist. `SourceAndConfig` is currently provided. |
+| `Keywords` | No | Fast prefilter for content rules. At least one keyword must be present before Sift checks the patterns. |
+| `ExtensionProfile` | For content¹ | Named extension allowlist. Use `SourceAndConfig` or `Documents`. |
 | `IncludedExtensions` | For content¹ | Additional extensions such as `.txt`, `.config`, or `.ps1`. |
 
-¹ A top-level content match must declare `ExtensionProfile`, `IncludedExtensions`, or both. A content `SubRule` inherits the scope established by its parent.
+¹ Top-level content matches need an extension profile, an extension list, or both. Sift combines the two lists. Content subrules can omit these fields and run when their parent matches.
 
-The available targets are:
+The regex `pass` by itself matches anywhere in the selected value, including `old-passwords.txt` for `FileName` and `my password` for `Content`.
 
-| Target | What it checks |
-| --- | --- |
-| `Content` | File, message, page, issue, or attachment text. Patterns are regex unless `IsLiteral` is true. |
-| `FileName` | The leaf filename, such as `id_rsa` or `secrets.json`. |
-| `FileExtension` | The file extension, such as `.env` or `.pem`. |
-| `DirectoryName` | An individual directory name, such as `.git`. |
-| `DirectoryPath` | The full path. Plain values match the beginning of the path; regex patterns can express more complex scopes. |
-| `ShareName` | The share component of a UNC path, such as `Finance` in `\\server\Finance`. |
+| Target | Value searched | With `IsLiteral: true` |
+| --- | --- | --- |
+| `Content` | File, message, page, issue, or attachment text. | Substring |
+| `FileName` | The leaf filename, such as `secrets.json`. | Exact filename |
+| `FileExtension` | The last extension including the dot, such as `.gz` in `archive.tar.gz`. | Exact extension |
+| `DirectoryName` | Each directory name along the path, such as `.git`. | Exact directory name |
+| `DirectoryPath` | The full path. | Substring |
+| `ShareName` | The share component of a UNC path, such as `Finance` in `\\server\Finance`. | Exact share name |
 
-Content rules must declare `ExtensionProfile`, `IncludedExtensions`, or both. The two lists are combined. This keeps broad content expressions away from file types where they are unlikely to be useful.
+To match files with no extension, use the regex `^$`, or set `IsLiteral` to `true` and use `*`.
 
-`Keywords` are an optimisation, not extra evidence. Choose a short literal that every valid match is expected to contain. Leave the list empty when no safe keyword exists. A poor keyword can prevent valid matches from being tested.
+Choose keywords that every valid content match will contain. Leave `Keywords` empty when there is no safe prefilter.
 
-Content regexes have a one-second match timeout. Sift uses the .NET non-backtracking engine where the expression supports it. Keep expressions bounded and avoid broad forms such as `.*` across large regions. The entire regex match becomes the reported value; a capture group does not change which text is used as evidence.
+Regexes have a one-second match timeout. Sift uses the .NET non-backtracking engine where supported. Keep expressions bounded, especially on content. Sift reports the entire content match, including any text matched by `.*`.
 
 `Validator` can add checks that are awkward to express safely in regex, such as a checksum or token structure. JSON rules can use the built-in names in the [`ClassifierValidatorCatalog`](src/Stratus.Sift.Core/Validation/ClassifierValidatorCatalog.cs). Adding a validator requires a code change. JSON files cannot load executable code.
 
-Path scopes and ignore rules use filesystem wildcards such as `*`, `?`, and character classes, not regular expressions. Exclusions are checked after inclusions.
+`IncludePaths` and `ExcludePaths` use `*` and `?` wildcards against the full path. Exclusions are checked after inclusions.
 
 ### Two-stage rules
 
@@ -356,6 +349,7 @@ Use a parent rule when a cheap metadata check should gate a more specific conten
 ```json
 {
   "Name": "Acme credential file",
+  "Severity": "Medium",
   "ReportFinding": false,
   "Matches": [
     {
@@ -384,33 +378,41 @@ See [`Firefox Login Store.json`](src/Stratus.Sift.Core/Defaults/Data/Rules/Files
 
 ### Ignore rules
 
-Ignore rules remove known noise early. They use simple filesystem wildcards rather than regex.
+Ignore rules skip known noise before scanning. Their `Pattern` field uses case-insensitive filesystem wildcards. `*` matches any number of characters and `?` matches one. Use `*pass*` to ignore a filename containing `pass`.
 
 ```json
 [
   {
     "Pattern": "node_modules",
     "MatchTarget": "DirectoryName",
-    "Description": "Third-party Node dependencies",
-    "IsEnabled": true
+    "Description": "Third-party Node dependencies"
   },
   {
     "Pattern": "*.min.js",
     "MatchTarget": "FileName",
-    "Description": "Generated minified JavaScript",
-    "IsEnabled": true
+    "Description": "Generated minified JavaScript"
   }
 ]
 ```
 
 `MatchTarget` accepts the same target names as sifting rules. `Content` on an ignore rule is treated as a path match because ignore rules run before content is read. Directory, path, and share ignores can prune an entire branch, so test broad patterns carefully.
 
+A `DirectoryPath` ignore pattern without wildcards matches the beginning of the path.
+
 | Field | Required | Purpose |
 | --- | --- | --- |
 | `Pattern` | Yes | Filesystem wildcard to ignore. |
-| `MatchTarget` | No | Part of the path to check. The default is `FileName`. |
+| `MatchTarget` | Yes | Part of the path to check. Sift uses this field to identify ignore rules. |
 | `Description` | No | Reason for the ignore rule. |
 | `IsEnabled` | No | Enables the ignore rule. The default is `true`. |
+| `Id` | No | GUID. Sift generates one when omitted. |
+
+### Upgrading custom rules
+
+- Add `"Severity": "Medium"` or `"Target": "Content"` wherever an older rule relied on those defaults.
+- Set `"IsLiteral": true` for filenames, extensions, directory names, and share names that should still match exactly. Mark plain-text path patterns as literal to preserve substring matching. Put literal values and regexes in separate match blocks when a rule needs both.
+
+Bundled rules already use explicit literals where needed.
 
 ### Testing a rule
 

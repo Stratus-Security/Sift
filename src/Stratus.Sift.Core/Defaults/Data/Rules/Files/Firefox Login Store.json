@@ -2,6 +2,7 @@
   "ReportFinding": false,
   "Name": "Firefox Login Store",
   "Description": "Looks inside Firefox and Thunderbird login stores for encrypted credential blobs.",
+  "Severity": "Medium",
   "Matches": [
     {
       "Target": "FileName",

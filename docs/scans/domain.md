@@ -43,6 +43,7 @@ Password-based Linux discovery uses LDAPS. Trust the controller certificate's is
 | `--kerberos` | Require Kerberos and disable per-host NTLM fallback; use DNS hostnames. |
 | `--smb-timeout 20s` | Bound individual SMB operations. |
 | `--threads 8 --max-read-mib-per-second 32` | Limit workers and aggregate read rate. |
+| `--rules <folder>` | Use a [custom rules folder](../../README.md#sifting-rules). |
 | `--resume` | Retry pending work with the same target, identity, rules, and output path. Fails if no saved progress matches. |
 
 Failed files or folders remain pending and produce exit code `3` for an incomplete scan. `--nt-hash` is available for targeted [network scans](network.md), not AD discovery.

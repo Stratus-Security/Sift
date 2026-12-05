@@ -55,6 +55,7 @@ List accessible conversations, then scan their messages and attachments:
 | --- | --- |
 | `--channel general` | Select a channel by name or ID; repeat for more. |
 | `--enum-only` | List accessible conversations without scanning content. |
+| `--rules <folder>` | Use a [custom rules folder](../../README.md#sifting-rules). |
 | `--resume` | Continue with the same token, settings, and output path. Fails if no saved progress matches. |
 
 For example, scan one channel:

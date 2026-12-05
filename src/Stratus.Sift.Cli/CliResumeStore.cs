@@ -6,7 +6,11 @@ using System.Net;
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Stratus.Sift.Core.Defaults;
+using Stratus.Sift.Core.Enums;
+using Stratus.Sift.Core.Validation;
 using Stratus.Sift.FileSystem;
+using Classifier = Stratus.Sift.Core.Models.Classifier;
 
 namespace Stratus.Sift.Cli;
 
@@ -657,6 +661,8 @@ internal static class CliResumeIdentity
 {
     // These Windows x64 releases used Core's build ID for the same bundled rules.
     internal const string BundledRulesFromLegacyReleases = "2aaaeea92969a64e0cc111d4b3da6b112c8c41903babdddab99841ce33ff1260";
+    // Explicit parent severities and implicit ignore enables produce the same results as the legacy catalog.
+    private const string BundledRulesWithEquivalentDefaults = "56a23acf2431d809e03f5491ac3b58321a43a10d4ab918f8b0a8c6914b128b94";
     private static readonly (string Fingerprint, string Release)[] LegacyWindowsRuleFingerprints =
     [
         ("f69c2648bcbc4bf5ba0f39b173b89859", "v0.1.73"),
@@ -703,7 +709,7 @@ internal static class CliResumeIdentity
             using var bundledHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             // Bump this version when scanner behavior changes require a fresh pass.
             Append(bundledHash, "bundled-rules-v1");
-            var assembly = typeof(Stratus.Sift.Core.Models.Classifier).Assembly;
+            var assembly = typeof(Classifier).Assembly;
             foreach (var resource in CliRuleCatalogLoader.GetBundledResourceNames(assembly))
             {
                 Append(bundledHash, resource);
@@ -714,7 +720,8 @@ internal static class CliResumeIdentity
                 var text = Encoding.UTF8.GetString(buffer.ToArray()).Replace("\r\n", "\n").Replace('\r', '\n');
                 bundledHash.AppendData(Encoding.UTF8.GetBytes(text));
             }
-            return Convert.ToHexString(bundledHash.GetHashAndReset()).ToLowerInvariant();
+            var fingerprint = Convert.ToHexString(bundledHash.GetHashAndReset()).ToLowerInvariant();
+            return fingerprint == BundledRulesWithEquivalentDefaults ? BundledRulesFromLegacyReleases : fingerprint;
         }
 
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -729,12 +736,32 @@ internal static class CliResumeIdentity
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
 
+    internal static string ApplyMetadataRegexVersion(string fingerprint, IEnumerable<Classifier> classifiers)
+    {
+        // Earlier versions inferred literal matching for some metadata rules. Version only catalogs affected by that change.
+        var changed = DataPolicyConventions.EnumerateClassifiers(classifiers).Any(classifier =>
+            classifier.Matches?.Any(match => !match.IsLiteral && (match.Target switch
+            {
+                RuleTarget.FileExtension or RuleTarget.ShareName => match.Patterns is { Count: > 0 },
+                RuleTarget.FileName or RuleTarget.DirectoryName or RuleTarget.DirectoryPath => match.Patterns?.Any(
+                    pattern => pattern is not null && !ClassifierConventions.LooksLikeRegexPattern(pattern)) == true,
+                _ => false
+            })) == true);
+
+        if (!changed) return fingerprint;
+
+        var bytes = Encoding.UTF8.GetBytes($"metadata-regex-v2\0{fingerprint}");
+        return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    }
+
     internal static IReadOnlyList<(string Fingerprint, string? Release)> GetCompatibleRuleFingerprints(
-        string providerName, string? rulesPath, string currentFingerprint, bool includeLegacyCandidates = false)
+        string providerName, string? rulesPath, string currentFingerprint, bool includeLegacyCandidates = false,
+        string? legacyCustomFingerprint = null)
     {
         if (includeLegacyCandidates)
         {
             var candidates = new List<(string, string?)> { (currentFingerprint, null) };
+            if (legacyCustomFingerprint is not null) candidates.Add((legacyCustomFingerprint, null));
             if (currentFingerprint != BundledRulesFromLegacyReleases) candidates.Add((BundledRulesFromLegacyReleases, null));
             foreach (var candidate in LegacyWindowsRuleFingerprints) candidates.Add(candidate);
             return candidates;

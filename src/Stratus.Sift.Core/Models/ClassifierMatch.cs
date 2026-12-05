@@ -4,7 +4,7 @@ namespace Stratus.Sift.Core.Models;
 
 public sealed class ClassifierMatch
 {
-    public RuleTarget Target { get; set; } = RuleTarget.Content;
+    public required RuleTarget Target { get; set; }
     public List<string> Patterns { get; set; } = [];
     public bool IsLiteral { get; set; }
     public bool CaseSensitive { get; set; }

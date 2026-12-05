@@ -10,7 +10,7 @@ public sealed class SiftingRule
     public string Name { get; set; } = string.Empty;
     public string? FindingName { get; set; }
     public string? Description { get; set; }
-    public Severity? Severity { get; set; }
+    public required Severity Severity { get; set; }
     public List<ClassifierMatch> Matches { get; set; } = [];
     public string? Validator { get; set; }
     public double EntropyThreshold { get; set; }

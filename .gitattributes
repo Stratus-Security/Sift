@@ -9,5 +9,6 @@
 *.txt text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+docs/rule-editor.html text eol=lf
 *.exe binary
 *.zip binary

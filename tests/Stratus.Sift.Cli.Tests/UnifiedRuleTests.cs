@@ -132,6 +132,7 @@ public sealed class UnifiedRuleTests : IDisposable
             """
             {
               "Name": "Secrets file",
+              "Severity": "Low",
               "Matches": [
                 {
                   "Target": "FileName",
@@ -147,7 +148,7 @@ public sealed class UnifiedRuleTests : IDisposable
         var policy = Assert.Single(catalog.Policies);
         Assert.False(catalog.UsesLegacyPolicies);
         Assert.Equal("Secrets file", classifier.Name);
-        Assert.Equal(Severity.Medium, policy.Severity);
+        Assert.Equal(Severity.Low, policy.Severity);
         Assert.Same(classifier, Assert.Single(policy.PolicyClassifiers).Classifier);
     }
 
@@ -157,6 +158,7 @@ public sealed class UnifiedRuleTests : IDisposable
         var rule = new SiftingRule
         {
             Name = "Unscoped content",
+            Severity = Severity.Low,
             Matches =
             [
                 new()
@@ -172,6 +174,40 @@ public sealed class UnifiedRuleTests : IDisposable
         Assert.Contains("content match 0 requires ExtensionProfile", error.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Target", false)]
+    [InlineData("Target", true)]
+    [InlineData("Severity", false)]
+    [InlineData("Severity", true)]
+    public async Task MissingRequiredRuleProperty_FailsToLoad(string property, bool nested)
+    {
+        var severity = property == "Severity" ? "" : "\"Severity\": \"Low\",";
+        var target = property == "Target" ? "" : "\"Target\": \"Content\",";
+        var rule = $$"""
+            {
+              "Name": "Incomplete rule",
+              {{severity}}
+              "Matches": [ { {{target}} "Patterns": [ "example" ], "IncludedExtensions": [ ".txt" ] } ]
+            }
+            """;
+        var rules = nested ? $$"""
+            {
+              "Name": "Parent rule",
+              "Severity": "Low",
+              "Matches": [ { "Target": "FileName", "Patterns": [ "example.txt" ] } ],
+              "SubRules": [ {{rule}} ]
+            }
+            """ : rule;
+        var path = Path.Combine(_directory, "incomplete-rule.json");
+        await File.WriteAllTextAsync(path, rules);
+
+        var error = await Assert.ThrowsAsync<CliRuleLoadException>(
+            () => CliRuleCatalogLoader.LoadAsync(_directory, NullLogger.Instance));
+
+        Assert.Contains(path, error.Message, StringComparison.Ordinal);
+        Assert.Contains($"'{property}'", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task UnifiedParentRule_GatesChildWithoutCreatingAParentFinding()
     {
@@ -180,6 +216,7 @@ public sealed class UnifiedRuleTests : IDisposable
             """
             {
               "Name": "Configuration file",
+              "Severity": "Medium",
               "ReportFinding": false,
               "Matches": [ { "Target": "FileName", "Patterns": [ "config" ] } ],
               "SubRules": [

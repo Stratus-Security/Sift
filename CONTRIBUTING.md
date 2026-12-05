@@ -17,6 +17,11 @@ By contributing, you confirm that you have the right to submit the work under th
 
 Record user-visible upgrades and fixes under `Unreleased` in [CHANGELOG.md](CHANGELOG.md), and update the relevant README examples or coverage limits. The release workflow includes those notes in GitHub release descriptions. Build outputs, local scan results and tenant-validation logs belong in Git-ignored local directories such as `artifacts/`; keep required, licensed test fixtures under `tests/`.
 
+## Update the rule editor
+
+- After changing bundled rules in `src/Stratus.Sift.Core/Defaults/Data`, run `pwsh -File eng/Update-RuleEditorDefaults.ps1`.
+- After changing the regex bridge in `eng/RuleEditor.Regex`, run `pwsh -File eng/Publish-RuleEditor.ps1` to rebuild the embedded .NET runtime and bridge.
+
 ## How to add a connector
 To add a connector, simply add a folder under src/Status.Sift.Connectors for the service, keep all your code in there and implement the interfaces: IConnector, IConnectorDiscoveryReportProvider, IConnectorCheckpointScopeProvider.
 

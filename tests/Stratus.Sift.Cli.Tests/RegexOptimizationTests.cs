@@ -143,6 +143,59 @@ public sealed class RegexOptimizationTests : IDisposable
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5));
     }
 
+    [Theory]
+    [InlineData(RuleTarget.FileName, @"C:\work\old-PASSWORDS.txt", "pass")]
+    [InlineData(RuleTarget.FileExtension, @"C:\work\report.passbackup", "pass")]
+    [InlineData(RuleTarget.DirectoryName, @"C:\work\old-passwords\report.txt", "pass")]
+    [InlineData(RuleTarget.ShareName, @"\\server\old-passwords\report.txt", "pass")]
+    public void MetadataPatterns_SearchByDefault_AndMatchExactlyWhenLiteral(RuleTarget target, string path, string pattern)
+    {
+        var regex = CreateMetadataClassifier("Regex", pattern);
+        var literal = CreateMetadataClassifier("Literal", pattern);
+        regex.Matches[0].Target = target;
+        literal.Matches[0].Target = target;
+        literal.Matches[0].IsLiteral = true;
+        var optimizer = new ClassifierOptimizer();
+        optimizer.LoadClassifiers([regex, literal]);
+
+        var match = Assert.Single(optimizer.GetMetadataMatches(path));
+
+        Assert.Same(regex, match.Classifier);
+        Assert.Equal(target, match.Target);
+        Assert.False(match.IsLiteral);
+        if (target == RuleTarget.ShareName)
+            Assert.Equal(@"\\server\old-passwords", match.ResourcePath);
+    }
+
+    [Theory]
+    [InlineData("^$", false)]
+    [InlineData("*", true)]
+    public void ExtensionPatterns_CanMatchFilesWithoutAnExtension(string pattern, bool literal)
+    {
+        var rule = CreateMetadataClassifier("Extensionless", pattern);
+        rule.Matches[0].Target = RuleTarget.FileExtension;
+        rule.Matches[0].IsLiteral = literal;
+        var optimizer = new ClassifierOptimizer();
+        optimizer.LoadClassifiers([rule]);
+
+        Assert.Single(optimizer.GetMetadataMatches("README"));
+        Assert.Empty(optimizer.GetMetadataMatches("README.txt"));
+    }
+
+    [Fact]
+    public void DirectoryPathRegex_UsesRegexSyntaxWithoutTheOldHeuristic()
+    {
+        var rule = CreateMetadataClassifier("Directory pattern", "b.ld");
+        rule.Matches[0].Target = RuleTarget.DirectoryPath;
+        var optimizer = new ClassifierOptimizer();
+        optimizer.LoadClassifiers([rule]);
+
+        var match = Assert.Single(optimizer.GetMetadataMatches(@"C:\work\bild\notes.txt"));
+
+        Assert.Equal(@"C:\work\bild", match.ResourcePath);
+        Assert.False(match.IsLiteral);
+    }
+
     [Fact]
     public void ContentTimeout_IsContainedToTheOffendingClassifier()
     {

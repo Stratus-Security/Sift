@@ -107,7 +107,7 @@ public static class ClassifierConventions
                 continue;
             }
 
-            if (!RequiresRegexCompilation(match, pattern))
+            if (match.IsLiteral)
             {
                 continue;
             }
@@ -146,21 +146,6 @@ public static class ClassifierConventions
         {
             AddError(errors, prefix + ".includedExtensions", "Included extension entries cannot be blank.");
         }
-    }
-
-    private static bool RequiresRegexCompilation(ClassifierMatch match, string pattern)
-    {
-        if (match.IsLiteral)
-        {
-            return false;
-        }
-
-        return match.Target switch
-        {
-            RuleTarget.Content => true,
-            RuleTarget.FileName or RuleTarget.DirectoryName or RuleTarget.DirectoryPath => LooksLikeRegexPattern(pattern),
-            _ => false
-        };
     }
 
     private static void AddError(IDictionary<string, List<string>> errors, string key, string message)

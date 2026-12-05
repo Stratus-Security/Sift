@@ -66,6 +66,7 @@ To narrow the scan, select projects or spaces and optionally filter Jira issues 
 | `--jql 'status != Done'` | Filter issues within each selected Jira project. |
 | `--enum-only` | Check accessible roots without reading content. |
 | `--binary` | Extract content from supported attachments. |
+| `--rules <folder>` | Use a [custom rules folder](../../README.md#sifting-rules). |
 | `--resume` | Use saved progress for the same site, account, settings, and output path. The count is per Jira project or Confluence space; one without a checkpoint starts at the beginning. Fails if none match. |
 
 After the run, clear the token from the terminal session: `Remove-Item Env:ATLASSIAN_API_TOKEN` in PowerShell or `unset ATLASSIAN_API_TOKEN` in Bash. You can also set `ATLASSIAN_URL` and `ATLASSIAN_EMAIL` instead of passing `--url` and `--email`.

@@ -3,45 +3,38 @@ using System.Text.Json.Serialization;
 namespace Stratus.Sift.Core.Enums;
 
 /// <summary>
-/// Defines which part of the file system entry to apply the patterns against.
-/// This allows the RuleOptimizer to sort rules into "Fast" (Metadata) and "Slow" (Content) buckets.
+/// Defines which part of the item to check for a match.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<RuleTarget>))]
 public enum RuleTarget
 {
     /// <summary>
-    /// Scans the file content (body).
-    /// Cost: High (Requires File I/O + Regex).
+    /// Checks the item text.
     /// </summary>
     Content = 0,
 
     /// <summary>
-    /// Matches the full filename (e.g., "id_rsa", "config.json").
-    /// Cost: Very Low (HashSet Lookup).
+    /// Checks the leaf filename (e.g., "id_rsa", "config.json").
     /// </summary>
     FileName = 1,
 
     /// <summary>
-    /// Matches the file extension (e.g., ".log", ".mp4").
-    /// Cost: Very Low (HashSet Lookup).
+    /// Checks the file extension including the dot (e.g., ".log", ".mp4").
     /// </summary>
     FileExtension = 2,
 
     /// <summary>
-    /// Matches the exact folder name (e.g., "node_modules", ".git").
-    /// Cost: Very Low (HashSet Lookup).
+    /// Checks individual directory names (e.g., "node_modules", ".git").
     /// </summary>
     DirectoryName = 3,
 
     /// <summary>
-    /// Matches the start of the full path (e.g., "C:\Windows", "/mnt/backup").
-    /// Cost: Low (String StartsWith).
+    /// Checks the full path.
     /// </summary>
     DirectoryPath = 4,
 
     /// <summary>
-    /// Matches the share name in a UNC path (e.g., "IPC$", "C$").
-    /// Cost: Low (String Parsing).
+    /// Checks the share name in a UNC path (e.g., "IPC$", "C$").
     /// </summary>
     ShareName = 5
 }

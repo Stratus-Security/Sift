@@ -69,7 +69,7 @@ public static class SiftingRuleMaterializer
             Description = rule.Description,
             Active = rule.Enabled,
             Domain = PolicyDomain.Data,
-            Severity = rule.Severity ?? Severity.Medium,
+            Severity = rule.Severity,
             StopOnMatch = rule.StopOnMatch,
             ClassifierNames = [classifier.Name],
             Configuration = new PolicyConfiguration
