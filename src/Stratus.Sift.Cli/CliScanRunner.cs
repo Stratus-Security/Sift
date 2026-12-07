@@ -436,7 +436,7 @@ internal static class CliScanRunner
                 enumerateOnly,
                 resumeSession,
                 cancellationToken);
-            display.Complete(enumerateOnly ? "Local enumeration complete" : "Local scan complete");
+            display.Complete(enumerateOnly ? "Local enumeration complete" : display.ErrorCount > 0 ? "Local scan incomplete" : "Local scan complete");
             return display.ErrorCount > 0 ? CliExitCodes.Partial : CliExitCodes.Success;
         }
 
@@ -1306,7 +1306,7 @@ internal static class CliScanRunner
             EnableLlmValidation = llmOptions?.Enabled == true,
             OllamaUrl = llmOptions?.OllamaUrl ?? "http://localhost:11434",
             OllamaModel = llmOptions?.OllamaModel ?? string.Empty,
-            LlmTimeoutSeconds = llmOptions?.TimeoutSeconds ?? 20,
+            LlmTimeoutSeconds = llmOptions?.TimeoutSeconds ?? 0,
             LlmThinkingLevel = llmOptions?.ThinkingLevel ?? Stratus.Sift.Core.Enums.LlmThinkingLevel.Off,
             MaxDiskReadBytesPerSecond = maxReadBytesPerSecond,
             Diagnostics = diagnostics

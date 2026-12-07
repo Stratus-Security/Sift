@@ -354,13 +354,12 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
                 $"  Path: {resourcePath}",
                 $"  Evidence: {evidenceText}",
             };
-            var sensitivityReasonLine = BuildSensitivityReasonLine(finding);
-            if (!string.IsNullOrWhiteSpace(sensitivityReasonLine))
-            {
-                findingLines.Add(sensitivityReasonLine);
-            }
-
             lines = [.. findingLines];
+        }
+
+        if (finding.LlmIsSensitive == true || finding.LlmFilterMatched == true)
+        {
+            lines = [.. lines, .. CliFindingFormatter.FormatLlmReasonLines(finding)];
         }
 
         if (_verbose)
@@ -827,28 +826,6 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
     private void MarkStatusDirtyUnsafe()
     {
         _statusDirty = true;
-    }
-
-    private static string? BuildSensitivityReasonLine(ScanFinding finding)
-    {
-        if (finding.LlmValidationStatus != LlmValidationStatus.Accepted ||
-            finding.LlmIsSensitive != true)
-        {
-            return null;
-        }
-
-        var reason = !string.IsNullOrWhiteSpace(finding.LlmSensitivityReason)
-            ? finding.LlmSensitivityReason
-            : !string.IsNullOrWhiteSpace(finding.LlmValidationEvidenceSummary)
-                ? finding.LlmValidationEvidenceSummary
-                : finding.LlmValidationReason;
-
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            return null;
-        }
-
-        return $"  Sensitive reason: {reason}";
     }
 
     private static string Truncate(string value, int maxLength)

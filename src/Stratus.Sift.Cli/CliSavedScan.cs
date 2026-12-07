@@ -124,7 +124,7 @@ internal sealed record CliSavedScanSettings(
     }
 
     internal string MatchKey() => JsonSerializer.Serialize(this with { Output = null, ShowBanner = false, Performance = null,
-        CredentialVariable = null, Content = null },
+        CredentialVariable = null, Content = null, Llm = Llm is null ? null : Llm with { TimeoutSeconds = 0 } },
         CliJsonContext.Default.CliSavedScanSettings);
 
     internal Dictionary<string, string> RestoreConnectorConfig()

@@ -13,6 +13,7 @@ public sealed class LlmValidationRequest
     public string Candidate { get; set; } = string.Empty;
     public string Snippet { get; set; } = string.Empty;
     public string Context { get; set; } = string.Empty;
+    public string? Filter { get; set; }
     public string ResourcePath { get; set; } = string.Empty;
     public string Extension { get; set; } = string.Empty;
     public string DeterministicValidatorName { get; set; } = string.Empty;

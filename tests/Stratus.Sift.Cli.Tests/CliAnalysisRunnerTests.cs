@@ -90,6 +90,25 @@ public sealed class CliAnalysisRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task LoadAsync_LegacyClassifierReasonDoesNotMarkFindingSensitive()
+    {
+        var inputPath = Path.Combine(_tempDirectory, "legacy-reason.cli");
+        await File.WriteAllTextAsync(inputPath, """
+            Saved scan
+            Finding: Example
+              Risk: Medium
+              Path: /repo/file.txt
+              Reason: The artifact matches the rule.
+              LLM: match, not sensitive via fixture-model
+            """);
+
+        var finding = Assert.Single((await CliAnalysisRunner.LoadAsync(inputPath)).FindingsList);
+        Assert.Equal("The artifact matches the rule.", finding.LlmValidationReason);
+        Assert.Null(finding.LlmSensitivityReason);
+        Assert.False(finding.LlmIsSensitive);
+    }
+
+    [Fact]
     public async Task LoadAsync_PreservesVerboseCliMetadata()
     {
         var inputPath = Path.Combine(_tempDirectory, "verbose.cli");
@@ -127,8 +146,13 @@ public sealed class CliAnalysisRunnerTests : IDisposable
         Assert.Equal(edited.UtcDateTime, CliAnalysisRunner.ToIssue(finding).LastEditedAtUtc?.UtcDateTime);
     }
 
-    [Fact]
-    public async Task RunAnalyzeAsync_SensitiveFinding_ReplaysDedicatedSensitiveReasonLine()
+    [Theory]
+    [InlineData(false, LlmValidationStatus.Accepted, "likely live credential in env file", "Reason: likely live credential in env file")]
+    [InlineData(true, LlmValidationStatus.Accepted, "likely live credential in env file", "Reason: likely live credential in env file")]
+    [InlineData(false, LlmValidationStatus.Accepted, "…", "Sensitive: Yes")]
+    [InlineData(false, LlmValidationStatus.Rejected, "likely live credential in env file", "Reason: likely live credential in env file")]
+    public async Task RunAnalyzeAsync_SensitiveFinding_RoundTripsThroughText(bool metadata, LlmValidationStatus classifierStatus,
+        string reason, string expectedLine)
     {
         var inputPath = Path.Combine(_tempDirectory, "input.json");
         var outputPath = Path.Combine(_tempDirectory, "output.cli");
@@ -149,10 +173,11 @@ public sealed class CliAnalysisRunnerTests : IDisposable
                     Owner = "Unknown",
                     RedactedValue = "sk********",
                     Snippet = "OPENAI_API_KEY=sk-prod-abcdefghijklmnopqrstuvwxyz123456",
-                    LlmValidationStatus = LlmValidationStatus.Accepted,
+                    LlmValidationStatus = classifierStatus,
                     LlmValidationModel = "llama3.2:latest",
                     LlmIsSensitive = true,
-                    LlmSensitivityReason = "likely live credential in env file",
+                    IsMetadata = metadata,
+                    LlmSensitivityReason = reason,
                     DetectedAtUtc = DateTime.UtcNow
                 }
             ]
@@ -166,7 +191,14 @@ public sealed class CliAnalysisRunnerTests : IDisposable
 
         var replayedText = await File.ReadAllTextAsync(outputPath);
         Assert.DoesNotContain("LLM:", replayedText);
-        Assert.Contains("Sensitive reason: likely live credential in env file", replayedText);
+        Assert.DoesNotContain("LLM classifier match:", replayedText);
+        Assert.DoesNotContain("Sensitive reason:", replayedText);
+        Assert.Contains(expectedLine, replayedText);
+        var replayedFinding = Assert.Single((await CliAnalysisRunner.LoadAsync(outputPath)).FindingsList);
+        Assert.Equal(metadata, replayedFinding.IsMetadata);
+        Assert.Null(replayedFinding.LlmValidationStatus);
+        Assert.True(replayedFinding.LlmIsSensitive);
+        Assert.Equal($"  {expectedLine}", Assert.Single(CliFindingFormatter.FormatLlmReasonLines(CliAnalysisRunner.ToIssue(replayedFinding))));
     }
 
     [Fact]
@@ -209,7 +241,7 @@ public sealed class CliAnalysisRunnerTests : IDisposable
 
         var replayedText = await File.ReadAllTextAsync(outputPath);
         Assert.DoesNotContain("LLM:", replayedText);
-        Assert.Contains("Sensitive reason: Inline credential appears live in script", replayedText);
+        Assert.Contains("Reason: Inline credential appears live in script", replayedText);
     }
 
     [Fact]
@@ -424,7 +456,7 @@ public sealed class CliAnalysisRunnerTests : IDisposable
             prompts.Add);
 
         Assert.Equal("qwen3:8b", selected);
-        Assert.Contains("Select an Ollama model for classifier validation:", outputs);
+        Assert.Contains("Select an Ollama model for findings review:", outputs);
         Assert.Contains("Model number (or q to cancel): ", prompts);
     }
 

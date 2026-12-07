@@ -1,4 +1,6 @@
+using Stratus.Sift.Core.Enums;
 using Stratus.Sift.Core.Models;
+using Stratus.Sift.Core.Validation;
 
 namespace Stratus.Sift.Cli;
 
@@ -95,6 +97,33 @@ internal static class CliFindingFormatter
         return finding.MetadataTarget.HasValue
             || string.Equals(finding.RedactedValue, "[METADATA MATCH]", StringComparison.Ordinal)
             || (string.IsNullOrWhiteSpace(finding.RedactedValue) && string.IsNullOrWhiteSpace(finding.Snippet));
+    }
+
+    internal static IEnumerable<string> FormatLlmReasonLines(ScanFinding finding)
+    {
+        if (finding.LlmIsSensitive == true && finding.LlmValidationStatus is not (LlmValidationStatus.Skipped or LlmValidationStatus.Error))
+        {
+            var reason = SelectSensitivityReason(finding);
+            yield return reason is null ? "  Sensitive: Yes" : $"  Reason: {reason}";
+        }
+
+        if (finding.LlmFilterMatched == true)
+        {
+            var filterReason = LlmValidationResult.GetUsableExplanation(finding.LlmFilterReason, finding.Snippet, finding.ResourcePath);
+            yield return filterReason is null ? "  Filter: Matched" : $"  Filter: {filterReason}";
+        }
+    }
+
+    internal static string? SelectSensitivityReason(ScanFinding finding)
+    {
+        var evidence = new[] { finding.Snippet, finding.LlmValidationContext, finding.LlmValidationCandidate, finding.RedactedValue,
+            finding.MetadataValue, finding.ResourcePath };
+        foreach (var value in new[] { finding.LlmSensitivityReason, finding.LlmValidationEvidenceSummary, finding.LlmValidationReason })
+        {
+            if (LlmValidationResult.GetUsableExplanation(value, evidence) is { } reason) return reason;
+        }
+
+        return null;
     }
 
     private static string FormatMetadataEvidence(string resourcePath)

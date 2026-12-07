@@ -47,7 +47,7 @@ public class ScanOptions
 
     public string OllamaModel { get; set; } = string.Empty;
 
-    public int LlmTimeoutSeconds { get; set; } = 20;
+    public int LlmTimeoutSeconds { get; set; }
 
     public LlmThinkingLevel LlmThinkingLevel { get; set; } = LlmThinkingLevel.Off;
 

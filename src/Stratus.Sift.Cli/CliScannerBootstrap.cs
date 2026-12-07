@@ -88,6 +88,7 @@ internal static class CliScannerBootstrap
             if (validateWithLlm)
             {
                 legacyFingerprints.Insert(0, fingerprint);
+                legacyFingerprints.Insert(0, CliResumeIdentity.VersionRuleFingerprint(fingerprint, "classifier-validation.v5"));
                 fingerprint = CliResumeIdentity.VersionRuleFingerprint(fingerprint, OllamaLlmClassifierValidator.PromptVersion);
             }
             return new CliScannerSession(

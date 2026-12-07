@@ -103,6 +103,7 @@ public class Program
         builder.Services.AddSingleton<ValidatorFactory>();
 
         builder.Services.AddHttpClient();
+        builder.Services.AddHttpClient(CliLlmValidationSupport.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan);
 
         if (insecure)
         {

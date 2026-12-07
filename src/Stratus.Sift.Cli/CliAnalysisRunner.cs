@@ -58,7 +58,7 @@ internal static class CliAnalysisRunner
                 llmHost = Program.CreateHost(insecure);
                 llmValidator = await CliLlmValidationSupport.CreateValidatorAsync(llmHost.Services, llmOptions, display, cancellationToken);
                 effectiveLlmOptions = llmOptions with { SensitiveOnly = sensitiveOnly };
-                display.SetPhase("Re-analyzing findings with Ollama");
+                display.SetPhase(llmOptions.Filter is null ? "Re-analyzing findings with Ollama" : "Applying your Ollama filter");
             }
             else
             {
@@ -183,6 +183,8 @@ internal static class CliAnalysisRunner
             LlmValidationEvidenceSummary = finding.LlmValidationEvidenceSummary ?? string.Empty,
             LlmIsSensitive = finding.LlmIsSensitive,
             LlmSensitivityReason = finding.LlmSensitivityReason ?? string.Empty,
+            LlmFilterMatched = finding.LlmFilterMatched,
+            LlmFilterReason = finding.LlmFilterReason,
             LlmValidatedAt = finding.LlmValidatedAtUtc
         };
     }
@@ -277,6 +279,14 @@ internal static class CliAnalysisRunner
             {
                 index++;
                 ParseDefaultCliFindingLine(lines[index].Trim(), finding);
+            }
+
+            // Current reports use a standalone Reason line for sensitivity. Older reports paired it with a validation line.
+            if (finding.LlmValidationStatus is null && finding.LlmIsSensitive is null && finding.LlmValidationReason is { } reason)
+            {
+                finding.LlmSensitivityReason = reason;
+                finding.LlmValidationReason = null;
+                finding.LlmIsSensitive = true;
             }
 
             finding.IsMetadata = string.IsNullOrWhiteSpace(finding.Evidence);
@@ -407,19 +417,37 @@ internal static class CliAnalysisRunner
             return;
         }
 
+        if (line == "LLM classifier match: No")
+        {
+            finding.LlmValidationStatus = LlmValidationStatus.Rejected;
+            return;
+        }
+
         if (line.StartsWith("Sensitive reason: ", StringComparison.Ordinal))
         {
             finding.LlmSensitivityReason = line["Sensitive reason: ".Length..].Trim();
+            finding.LlmValidationStatus ??= LlmValidationStatus.Accepted;
+            finding.LlmIsSensitive ??= true;
+            return;
+        }
+
+        if (line == "Sensitive: Yes")
+        {
+            finding.LlmIsSensitive ??= true;
+            return;
+        }
+
+        if (line.StartsWith("Filter: ", StringComparison.Ordinal))
+        {
+            var reason = line["Filter: ".Length..].Trim();
+            finding.LlmFilterMatched = true;
+            finding.LlmFilterReason = reason == "Matched" ? null : reason;
             return;
         }
 
         if (line.StartsWith("Reason: ", StringComparison.Ordinal))
         {
             finding.LlmValidationReason = line["Reason: ".Length..].Trim();
-            if (finding.LlmValidationStatus is null)
-            {
-                finding.LlmValidationStatus = LlmValidationStatus.Accepted;
-            }
         }
     }
 

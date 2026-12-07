@@ -36,18 +36,20 @@ internal static class CliCommandFactory
         var output = new Option<string>("--output") { Description = "Write the full report to a new path." };
         var format = new Option<string>("--output-format") { Description = "Report format: cli or json. Defaults to the saved format." };
         var rules = new Option<string>("--rules") { Description = "Use rules from this directory for the remaining work." };
+        var llmTimeout = CreateLlmTimeoutOption("Override the saved Ollama generation timeout in seconds. Use 0 to wait without a deadline.");
         var acceptRules = new Option<bool>("--accept-rule-change") { Description = "Continue with changed rules and keep earlier findings." };
         var acceptIncomplete = new Option<bool>("--accept-incomplete-report") { Description = "Continue a legacy scan when earlier findings could not be recovered." };
         var command = new Command("resume", "Continue a saved scan. Run sift resume --list to see scan IDs.")
         {
-            id, list, output, format, rules, acceptRules, acceptIncomplete
+            id, list, output, format, rules, llmTimeout, acceptRules, acceptIncomplete
         };
         command.Validators.Add(result =>
         {
             var value = result.GetValue(format);
             if (value != null && !IsValidOutputFormat(value)) result.AddError("--output-format must be cli or json.");
             if (result.GetValue(list) && (result.GetValue(id) != null || result.GetValue(output) != null
-                || value != null || result.GetValue(rules) != null || result.GetValue(acceptRules) || result.GetValue(acceptIncomplete)))
+                || value != null || result.GetValue(rules) != null || result.GetValue(llmTimeout) != null
+                || result.GetValue(acceptRules) || result.GetValue(acceptIncomplete)))
                 result.AddError("Use --list by itself to show saved scans.");
         });
         command.SetAction((result, cancellationToken) => ExecuteAsync(async () =>
@@ -101,6 +103,13 @@ internal static class CliCommandFactory
                 || scan.Id.Equals(requestedId, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException($"No saved scan has ID '{requestedId}'. Run sift resume --list.");
             var settings = saved.Settings;
+            var llmOptions = settings.Llm;
+            if (result.GetValue(llmTimeout) is { } timeout)
+            {
+                if (llmOptions?.Enabled != true)
+                    throw new InvalidOperationException("This saved scan does not use Ollama. Remove --llm-timeout-seconds.");
+                llmOptions = llmOptions with { TimeoutSeconds = timeout };
+            }
             var destination = result.GetValue(output) is { } newPath ? Path.GetFullPath(newPath) : settings.Output?.Path;
             var outputOptions = settings.Output ?? new CliOutputOptions(null, CliOutputFormat.Cli, CliOutputStyle.Default);
             if (result.GetValue(format) is { } newFormat)
@@ -123,7 +132,7 @@ internal static class CliCommandFactory
                     TargetList = mode == FileSystemScanMode.TargetsFile ? new NetworkTargetFile(settings.Target, settings.Hosts ?? []) : null
                 };
                 return await CliScanRunner.RunScanAsync(target, settings.Binary, rulesPath, enumerateOnly: false,
-                    credential, settings.Llm, outputOptions, settings.Performance, settings.Kerberos,
+                    credential, llmOptions, outputOptions, settings.Performance, settings.Kerberos,
                     settings.DnsServer is { } dns ? IPAddress.Parse(dns) : null, fullScan: false,
                     cancellationToken, settings.ShowBanner, insecure, trackScan: true, saved, allowRules, allowIncomplete);
             }
@@ -135,7 +144,7 @@ internal static class CliCommandFactory
             await using var browserConnector = settings.Browser ? new SlackBrowserConnector(insecure) : null;
 #endif
             return await CliScanRunner.RunConnectorScanAsync(settings.Type, config, settings.Binary, enumerateOnly: false,
-                rulesPath, settings.Llm, outputOptions, connectorOverride: browserConnector, fullScan: false,
+                rulesPath, llmOptions, outputOptions, connectorOverride: browserConnector, fullScan: false,
                 cancellationToken, settings.ShowBanner, insecure, trackScan: true, savedScan: saved,
                 acceptRuleChange: allowRules, acceptIncompleteReport: allowIncomplete, browser: settings.Browser);
         }, cancellationToken));
@@ -183,10 +192,8 @@ internal static class CliCommandFactory
             Description = "Re-analyze saved findings with a local Ollama model."
         };
 
-        var sensitiveOnlyOption = new Option<bool>("--sensitive-only")
-        {
-            Description = "Only keep findings marked sensitive. With --llm-validate, the filter uses the fresh LLM verdict."
-        };
+        var sensitiveOnlyOption = CreateLegacySensitiveOnlyOption("--sensitive-only");
+        var llmFilterOption = CreateLlmFilterOption(sensitiveOnlyOption);
 
         var ollamaUrlOption = new Option<string>("--ollama-url")
         {
@@ -196,29 +203,19 @@ internal static class CliCommandFactory
 
         var ollamaModelOption = new Option<string>("--ollama-model")
         {
-            Description = "Ollama model to use for classifier validation. If omitted with --llm-validate, an interactive prompt is used when possible."
+            Description = "Ollama model for reviewing findings. If omitted, Sift prompts when interactive."
         };
 
         var llmThinkingLevelOption = CreateLlmThinkingLevelOption();
 
-        var llmTimeoutSecondsOption = new Option<int>("--llm-timeout-seconds")
-        {
-            Description = "Timeout for each Ollama validation request in seconds.",
-            DefaultValueFactory = _ => 20
-        };
-        llmTimeoutSecondsOption.Validators.Add(result =>
-        {
-            if (result.GetValue(llmTimeoutSecondsOption) <= 0)
-            {
-                result.AddError("The --llm-timeout-seconds value must be greater than zero.");
-            }
-        });
+        var llmTimeoutSecondsOption = CreateLlmTimeoutOption();
 
         var command = new Command("analyze", "Replay saved JSON findings; optionally filter with local Ollama.\nExample: sift analyze --input findings.json")
         {
             inputOption,
             llmValidateOption,
             sensitiveOnlyOption,
+            llmFilterOption,
             ollamaUrlOption,
             ollamaModelOption,
             llmTimeoutSecondsOption,
@@ -234,7 +231,8 @@ internal static class CliCommandFactory
             return await ExecuteAsync(() => CliAnalysisRunner.RunAnalyzeAsync(
                 result.GetValue(inputOption)!,
                 result.GetValue(sensitiveOnlyOption),
-                BuildAnalyzeLlmOptions(result, llmValidateOption, sensitiveOnlyOption, ollamaUrlOption, ollamaModelOption, llmTimeoutSecondsOption, llmThinkingLevelOption),
+                BuildLlmOptions(result, llmValidateOption, sensitiveOnlyOption, llmFilterOption, ollamaUrlOption, ollamaModelOption,
+                    llmTimeoutSecondsOption, llmThinkingLevelOption),
                 BuildOutputOptions(result, outputOption, outputFormatOption, snafflerModeOption, verboseOption),
                 cancellationToken,
                 insecure: result.GetValue(insecureOption)), cancellationToken);
@@ -261,6 +259,7 @@ internal static class CliCommandFactory
             commonOptions.EnumOnly,
             commonOptions.LlmValidate,
             commonOptions.LlmSensitiveOnly,
+            commonOptions.LlmFilter,
             commonOptions.OllamaUrl,
             commonOptions.OllamaModel,
             commonOptions.LlmTimeoutSeconds,
@@ -332,6 +331,7 @@ internal static class CliCommandFactory
             commonOptions.EnumOnly,
             commonOptions.LlmValidate,
             commonOptions.LlmSensitiveOnly,
+            commonOptions.LlmFilter,
             commonOptions.OllamaUrl,
             commonOptions.OllamaModel,
             commonOptions.LlmTimeoutSeconds,
@@ -468,6 +468,7 @@ internal static class CliCommandFactory
             commonOptions.EnumOnly,
             commonOptions.LlmValidate,
             commonOptions.LlmSensitiveOnly,
+            commonOptions.LlmFilter,
             commonOptions.OllamaUrl,
             commonOptions.OllamaModel,
             commonOptions.LlmTimeoutSeconds,
@@ -573,6 +574,7 @@ internal static class CliCommandFactory
             options.EnumOnly,
             options.LlmValidate,
             options.LlmSensitiveOnly,
+            options.LlmFilter,
             options.OllamaUrl,
             options.OllamaModel,
             options.LlmTimeoutSeconds,
@@ -609,7 +611,8 @@ internal static class CliCommandFactory
                 result.GetValue(options.Binary),
                 result.GetValue(options.EnumOnly),
                 result.GetValue(options.Rules),
-                BuildLlmOptions(result, options.LlmValidate, options.LlmSensitiveOnly, options.OllamaUrl, options.OllamaModel, options.LlmTimeoutSeconds, options.LlmThinkingLevel),
+                BuildLlmOptions(result, options.LlmValidate, options.LlmSensitiveOnly, options.LlmFilter, options.OllamaUrl,
+                    options.OllamaModel, options.LlmTimeoutSeconds, options.LlmThinkingLevel),
                 BuildOutputOptions(result, options.Output, options.OutputFormat, options.SnafflerMode, options.Verbose),
                 fullScan: !result.GetValue(options.Resume),
                 cancellationToken: cancellationToken,
@@ -685,7 +688,7 @@ internal static class CliCommandFactory
         var command = new Command("slack", "Scan accessible Slack messages and attachments.\nExample: sift slack --token YOUR_SLACK_TOKEN --output findings.log")
         {
             tokenOption, browserOption, workspaceUrlOption, browserChannelOption, channelOption, fullScanOption, configOption, common.Resume,
-            common.Binary, common.EnumOnly, common.LlmValidate, common.LlmSensitiveOnly,
+            common.Binary, common.EnumOnly, common.LlmValidate, common.LlmSensitiveOnly, common.LlmFilter,
             common.OllamaUrl, common.OllamaModel, common.LlmTimeoutSeconds, common.LlmThinkingLevel, common.SnafflerMode, common.Verbose,
             common.NoBanner, common.Rules, common.Output, common.OutputFormat
         };
@@ -815,7 +818,7 @@ internal static class CliCommandFactory
         {
             urlOption, emailOption, cloudIdOption, tokenOption, projectOption, spaceOption, jqlOption,
             fullScanOption, common.Resume, configOption,
-            common.Binary, common.EnumOnly, common.LlmValidate, common.LlmSensitiveOnly,
+            common.Binary, common.EnumOnly, common.LlmValidate, common.LlmSensitiveOnly, common.LlmFilter,
             common.OllamaUrl, common.OllamaModel, common.LlmTimeoutSeconds, common.LlmThinkingLevel, common.SnafflerMode, common.Verbose,
             common.NoBanner, common.Rules, common.Output, common.OutputFormat
         };
@@ -891,6 +894,51 @@ internal static class CliCommandFactory
         }
     }
 
+    private static Option<bool> CreateLegacySensitiveOnlyOption(string name, Option<bool>? llmValidate = null)
+    {
+        // Keep legacy scripts and scan commands able to select the same checkpoint settings.
+        var option = new Option<bool>(name) { Hidden = true };
+        if (llmValidate is not null)
+        {
+            option.Validators.Add(result =>
+            {
+                if (result.GetValue(option) && !result.GetValue(llmValidate))
+                    result.AddError($"The {name} option requires --llm-validate.");
+            });
+        }
+        return option;
+    }
+
+    private static Option<string> CreateLlmFilterOption(Option<bool> legacySensitiveOnly, Option<bool>? enumOnly = null)
+    {
+        var option = new Option<string>("--llm-filter")
+        {
+            Description = "Use Ollama to keep findings that meet your criteria. Example: 'Keep payroll records with bank details.'",
+            HelpName = "criteria"
+        };
+        option.Validators.Add(result =>
+        {
+            if (string.IsNullOrWhiteSpace(result.GetValue(option)))
+                result.AddError("Provide criteria for --llm-filter.");
+            else if (result.GetValue(legacySensitiveOnly))
+                result.AddError($"Remove {legacySensitiveOnly.Name} when using --llm-filter.");
+            else if (enumOnly is not null && result.GetValue(enumOnly))
+                result.AddError("--llm-filter requires a scan that produces findings. Remove --enum-only.");
+        });
+        return option;
+    }
+
+    private static Option<int?> CreateLlmTimeoutOption(string description = "Optional timeout in seconds for each Ollama generation request. Default: 0 (no deadline).")
+    {
+        var option = new Option<int?>("--llm-timeout-seconds") { Description = description };
+        option.Validators.Add(result =>
+        {
+            if (result.GetValue(option) is < 0)
+                result.AddError("--llm-timeout-seconds must be zero or greater.");
+        });
+        return option;
+    }
+
     private static Option<LlmThinkingLevel> CreateLlmThinkingLevelOption()
     {
         var option = new Option<LlmThinkingLevel>("--llm-think")
@@ -942,17 +990,8 @@ internal static class CliCommandFactory
             Description = "Validate content and metadata findings with a local Ollama model."
         };
 
-        var llmSensitiveOnlyOption = new Option<bool>("--llm-sensitive-only")
-        {
-            Description = "Only keep findings that the LLM classifies as sensitive. Requires --llm-validate."
-        };
-        llmSensitiveOnlyOption.Validators.Add(result =>
-        {
-            if (result.GetValue(llmSensitiveOnlyOption) && !result.GetValue(llmValidateOption))
-            {
-                result.AddError("The --llm-sensitive-only option requires --llm-validate.");
-            }
-        });
+        var llmSensitiveOnlyOption = CreateLegacySensitiveOnlyOption("--llm-sensitive-only", llmValidateOption);
+        var llmFilterOption = CreateLlmFilterOption(llmSensitiveOnlyOption, enumOnlyOption);
 
         var ollamaUrlOption = new Option<string>("--ollama-url")
         {
@@ -962,23 +1001,12 @@ internal static class CliCommandFactory
 
         var ollamaModelOption = new Option<string>("--ollama-model")
         {
-            Description = "Ollama model to use for classifier validation. If omitted with --llm-validate, an interactive prompt is used when possible."
+            Description = "Ollama model for reviewing findings. If omitted, Sift prompts when interactive."
         };
 
         var llmThinkingLevelOption = CreateLlmThinkingLevelOption();
 
-        var llmTimeoutSecondsOption = new Option<int>("--llm-timeout-seconds")
-        {
-            Description = "Timeout for each Ollama validation request in seconds.",
-            DefaultValueFactory = _ => 20
-        };
-        llmTimeoutSecondsOption.Validators.Add(result =>
-        {
-            if (result.GetValue(llmTimeoutSecondsOption) <= 0)
-            {
-                result.AddError("The --llm-timeout-seconds value must be greater than zero.");
-            }
-        });
+        var llmTimeoutSecondsOption = CreateLlmTimeoutOption();
 
         var snafflerModeOption = new Option<bool>("--snaffler-mode")
         {
@@ -1011,6 +1039,7 @@ internal static class CliCommandFactory
             enumOnlyOption,
             llmValidateOption,
             llmSensitiveOnlyOption,
+            llmFilterOption,
             ollamaUrlOption,
             ollamaModelOption,
             llmTimeoutSecondsOption,
@@ -1460,17 +1489,8 @@ internal static class CliCommandFactory
             Description = "Validate content and metadata findings with a local Ollama model."
         };
 
-        var llmSensitiveOnlyOption = new Option<bool>("--llm-sensitive-only")
-        {
-            Description = "Only keep findings that the LLM classifies as sensitive. Requires --llm-validate."
-        };
-        llmSensitiveOnlyOption.Validators.Add(result =>
-        {
-            if (result.GetValue(llmSensitiveOnlyOption) && !result.GetValue(llmValidateOption))
-            {
-                result.AddError("The --llm-sensitive-only option requires --llm-validate.");
-            }
-        });
+        var llmSensitiveOnlyOption = CreateLegacySensitiveOnlyOption("--llm-sensitive-only", llmValidateOption);
+        var llmFilterOption = CreateLlmFilterOption(llmSensitiveOnlyOption, enumOnlyOption);
 
         var ollamaUrlOption = new Option<string>("--ollama-url")
         {
@@ -1480,23 +1500,12 @@ internal static class CliCommandFactory
 
         var ollamaModelOption = new Option<string>("--ollama-model")
         {
-            Description = "Ollama model to use for classifier validation. If omitted with --llm-validate, an interactive prompt is used when possible."
+            Description = "Ollama model for reviewing findings. If omitted, Sift prompts when interactive."
         };
 
         var llmThinkingLevelOption = CreateLlmThinkingLevelOption();
 
-        var llmTimeoutSecondsOption = new Option<int>("--llm-timeout-seconds")
-        {
-            Description = "Timeout for each Ollama validation request in seconds.",
-            DefaultValueFactory = _ => 20
-        };
-        llmTimeoutSecondsOption.Validators.Add(result =>
-        {
-            if (result.GetValue(llmTimeoutSecondsOption) <= 0)
-            {
-                result.AddError("The --llm-timeout-seconds value must be greater than zero.");
-            }
-        });
+        var llmTimeoutSecondsOption = CreateLlmTimeoutOption();
 
         var snafflerModeOption = new Option<bool>("--snaffler-mode")
         {
@@ -1539,6 +1548,7 @@ internal static class CliCommandFactory
             enumOnlyOption,
             llmValidateOption,
             llmSensitiveOnlyOption,
+            llmFilterOption,
             ollamaUrlOption,
             ollamaModelOption,
             llmTimeoutSecondsOption,
@@ -1579,12 +1589,16 @@ internal static class CliCommandFactory
 
     private static CliLlmOptions? BuildLlmOptions(ParseResult result, CommonScanOptions options)
     {
-        return BuildLlmOptions(result, options.LlmValidate, options.LlmSensitiveOnly, options.OllamaUrl, options.OllamaModel, options.LlmTimeoutSeconds, options.LlmThinkingLevel);
+        return BuildLlmOptions(result, options.LlmValidate, options.LlmSensitiveOnly, options.LlmFilter, options.OllamaUrl,
+            options.OllamaModel, options.LlmTimeoutSeconds, options.LlmThinkingLevel);
     }
 
-    private static CliLlmOptions? BuildAnalyzeLlmOptions(ParseResult result, Option<bool> llmValidate, Option<bool> sensitiveOnly, Option<string> ollamaUrl, Option<string> ollamaModel, Option<int> llmTimeoutSeconds, Option<LlmThinkingLevel> llmThinkingLevel)
+    private static CliLlmOptions? BuildLlmOptions(ParseResult result, Option<bool> llmValidate, Option<bool> sensitiveOnly,
+        Option<string> llmFilter, Option<string> ollamaUrl, Option<string> ollamaModel, Option<int?> llmTimeoutSeconds,
+        Option<LlmThinkingLevel> llmThinkingLevel)
     {
-        if (!result.GetValue(llmValidate))
+        var filter = result.GetValue(llmFilter)?.Trim();
+        if (!result.GetValue(llmValidate) && filter is null)
         {
             return null;
         }
@@ -1593,25 +1607,10 @@ internal static class CliCommandFactory
             true,
             result.GetValue(ollamaUrl) ?? "http://localhost:11434",
             result.GetValue(ollamaModel) ?? string.Empty,
-            result.GetValue(llmTimeoutSeconds),
+            result.GetValue(llmTimeoutSeconds) ?? 0,
             result.GetValue(sensitiveOnly),
-            result.GetValue(llmThinkingLevel));
-    }
-
-    private static CliLlmOptions? BuildLlmOptions(ParseResult result, Option<bool> llmValidate, Option<bool> llmSensitiveOnly, Option<string> ollamaUrl, Option<string> ollamaModel, Option<int> llmTimeoutSeconds, Option<LlmThinkingLevel> llmThinkingLevel)
-    {
-        if (!result.GetValue(llmValidate))
-        {
-            return null;
-        }
-
-        return new CliLlmOptions(
-            true,
-            result.GetValue(ollamaUrl) ?? "http://localhost:11434",
-            result.GetValue(ollamaModel) ?? string.Empty,
-            result.GetValue(llmTimeoutSeconds),
-            result.GetValue(llmSensitiveOnly),
-            result.GetValue(llmThinkingLevel));
+            result.GetValue(llmThinkingLevel),
+            filter);
     }
 
     private sealed record CommonScanOptions(
@@ -1619,9 +1618,10 @@ internal static class CliCommandFactory
         Option<bool> EnumOnly,
         Option<bool> LlmValidate,
         Option<bool> LlmSensitiveOnly,
+        Option<string> LlmFilter,
         Option<string> OllamaUrl,
         Option<string> OllamaModel,
-        Option<int> LlmTimeoutSeconds,
+        Option<int?> LlmTimeoutSeconds,
         Option<LlmThinkingLevel> LlmThinkingLevel,
         Option<bool> SnafflerMode,
         Option<bool> Verbose,
@@ -1657,9 +1657,10 @@ internal static class CliCommandFactory
         Option<bool> EnumOnly,
         Option<bool> LlmValidate,
         Option<bool> LlmSensitiveOnly,
+        Option<string> LlmFilter,
         Option<string> OllamaUrl,
         Option<string> OllamaModel,
-        Option<int> LlmTimeoutSeconds,
+        Option<int?> LlmTimeoutSeconds,
         Option<LlmThinkingLevel> LlmThinkingLevel,
         Option<bool> SnafflerMode,
         Option<bool> Verbose,

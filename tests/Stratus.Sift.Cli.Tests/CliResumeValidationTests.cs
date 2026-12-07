@@ -51,8 +51,10 @@ public sealed class CliResumeValidationTests
         await using var session = await CliScannerBootstrap.InitializeScannerAsync(null, () => Program.CreateHost(), validateWithLlm: true);
         var previous = CliResumeIdentity.BundledRulesFromLegacyReleases;
 
-        Assert.Equal(previous, Assert.Single(session.LegacyRuleFingerprints));
+        var previousPrompt = CliResumeIdentity.VersionRuleFingerprint(previous, "classifier-validation.v5");
+        Assert.Equal(new[] { previousPrompt, previous }, session.LegacyRuleFingerprints);
         Assert.False(CliResumeIdentity.RulesMatch(previous, session.RuleFingerprint));
+        Assert.False(CliResumeIdentity.RulesMatch(previousPrompt, session.RuleFingerprint));
         Assert.Single(CliResumeIdentity.GetCompatibleRuleFingerprints("Atlassian", null, session.RuleFingerprint,
             includeLegacyCandidates: true, legacyFingerprints: session.LegacyRuleFingerprints), candidate => candidate.Fingerprint == previous);
     }

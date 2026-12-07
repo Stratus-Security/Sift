@@ -9,6 +9,8 @@ namespace Stratus.Sift.Cli;
 
 internal static class CliLlmValidationSupport
 {
+    internal const string HttpClientName = "Ollama";
+
     internal static async Task<ILlmClassifierValidator?> CreateValidatorAsync(
         IServiceProvider services,
         CliLlmOptions? options,
@@ -21,7 +23,7 @@ internal static class CliLlmValidationSupport
         }
 
         var httpClientFactory = services.GetRequiredService<IHttpClientFactory>();
-        var httpClient = httpClientFactory.CreateClient();
+        var httpClient = httpClientFactory.CreateClient(HttpClientName);
         var model = options.OllamaModel;
         var discoveryValidator = new OllamaLlmClassifierValidator(
             httpClient,
@@ -37,7 +39,7 @@ internal static class CliLlmValidationSupport
         {
             if (Console.IsInputRedirected)
             {
-                throw new InvalidOperationException("Specify --ollama-model when --llm-validate is used in a non-interactive session.");
+                throw new InvalidOperationException("Specify --ollama-model for Ollama review in a non-interactive session.");
             }
 
             var models = await discoveryValidator.ListModelsAsync(cancellationToken);
@@ -74,7 +76,7 @@ internal static class CliLlmValidationSupport
         Action<string> writeLine,
         Action<string> write)
     {
-        writeLine("Select an Ollama model for classifier validation:");
+        writeLine("Select an Ollama model for findings review:");
         for (var index = 0; index < models.Count; index++)
         {
             writeLine($"{index + 1}. {models[index]}");
@@ -115,6 +117,7 @@ internal static class CliLlmValidationSupport
         }
 
         var isMetadata = CliFindingFormatter.IsMetadataFinding(issue);
+        var filter = options?.Filter;
         var candidate = issue.LlmValidationCandidate;
         if (isMetadata)
         {
@@ -128,6 +131,12 @@ internal static class CliLlmValidationSupport
 
         if (string.IsNullOrWhiteSpace(candidate))
         {
+            if (filter is not null)
+            {
+                display.RecordLlmValidation(LlmValidationStatus.Error);
+                throw new InvalidOperationException("Could not apply --llm-filter because no finding evidence was available.");
+            }
+
             display.RecordLlmValidation(LlmValidationStatus.Skipped);
             if (issue.LlmValidationStatus is null)
             {
@@ -147,6 +156,7 @@ internal static class CliLlmValidationSupport
             Candidate = candidate,
             Snippet = issue.Snippet,
             Context = issue.LlmValidationContext,
+            Filter = filter,
             ResourcePath = issue.ResourcePath,
             Extension = Path.GetExtension(issue.ResourcePath),
             DeterministicValidatorName = issue.LlmDeterministicValidator,
@@ -156,6 +166,28 @@ internal static class CliLlmValidationSupport
         }, cancellationToken);
 
         display.RecordLlmValidation(result.Status);
+        if (filter is not null)
+        {
+            if (result.Status == LlmValidationStatus.Rejected) return null;
+            if (result.Status != LlmValidationStatus.Accepted)
+                throw new InvalidOperationException($"Could not apply --llm-filter: {result.Reason}");
+
+            issue.LlmFilterMatched = true;
+            issue.LlmFilterReason = string.IsNullOrWhiteSpace(result.Reason) ? null : result.Reason;
+            issue.EvidenceJson = MergeEvidenceJson(issue.EvidenceJson, new JsonObject
+            {
+                ["llmFilter"] = new JsonObject
+                {
+                    ["matched"] = true,
+                    ["reason"] = issue.LlmFilterReason,
+                    ["model"] = result.Model,
+                    ["validatedAtUtc"] = result.ValidatedAtUtc,
+                    ["promptVersion"] = result.PromptVersion
+                }
+            });
+            return issue;
+        }
+
         issue.LlmValidationStatus = result.Status;
         issue.LlmValidationModel = result.Model;
         issue.LlmValidationReason = result.Reason;
@@ -163,8 +195,12 @@ internal static class CliLlmValidationSupport
         issue.LlmIsSensitive = result.IsSensitive;
         issue.LlmSensitivityReason = result.SensitivityReason;
         issue.LlmValidatedAt = result.ValidatedAtUtc;
-        if (result.Status is LlmValidationStatus.Accepted or LlmValidationStatus.Rejected)
+        var hasVerdict = result.Status is LlmValidationStatus.Accepted or LlmValidationStatus.Rejected;
+        if (hasVerdict)
         {
+            if (result.IsSensitive == true)
+                issue.LlmSensitivityReason = CliFindingFormatter.SelectSensitivityReason(issue) ?? string.Empty;
+
             var llmEvidence = new JsonObject
             {
                 ["llmValidation"] = new JsonObject
@@ -174,7 +210,7 @@ internal static class CliLlmValidationSupport
                     ["model"] = result.Model,
                     ["reason"] = result.Reason,
                     ["evidenceSummary"] = result.EvidenceSummary,
-                    ["sensitivityReason"] = result.SensitivityReason,
+                    ["sensitivityReason"] = issue.LlmSensitivityReason,
                     ["validatedAtUtc"] = result.ValidatedAtUtc,
                     ["promptVersion"] = result.PromptVersion
                 }
@@ -182,9 +218,9 @@ internal static class CliLlmValidationSupport
             issue.EvidenceJson = MergeEvidenceJson(issue.EvidenceJson, llmEvidence);
         }
 
-        if (options?.SensitiveOnly == true && result.IsSensitive != true)
+        if (options?.SensitiveOnly == true)
         {
-            return null;
+            return hasVerdict && result.IsSensitive == true ? issue : null;
         }
 
         return result.Status == LlmValidationStatus.Rejected ? null : issue;

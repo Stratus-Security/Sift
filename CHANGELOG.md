@@ -33,6 +33,9 @@
 
 ### LLM validation
 
+- Wait for Ollama generation by default. Use `--llm-timeout-seconds` to set a deadline or override the deadline in a saved scan.
+- Use `--llm-filter` on scans and `analyze` to keep findings that match your own criteria. It replaces the sensitive-only flags in help and guides. Legacy flags still work for existing scripts and checkpoints.
+- Require an explanation for sensitive matches and ask Ollama once to repair a missing or copied reason. Keep the verdict when the retry fails and preserve it when replaying text reports.
 - Validate metadata as well as content when `--llm-validate` is enabled. Built-in validators run first, and rule-level LLM opt-outs have been removed.
 - Use the full prompt to identify reusable verdicts. Report skipped and failed validations in the scan summary, and reject incomplete model replies as errors.
 - Disable Ollama thinking by default with an explicit `think: false`. Add `--llm-think off|on|low|medium|high|xhigh` to all scan commands and `analyze` to choose a mode or a model-supported level.

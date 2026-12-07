@@ -117,7 +117,9 @@ internal sealed class CliOutputCapture
                 LlmValidationReason = string.IsNullOrWhiteSpace(finding.LlmValidationReason) ? null : finding.LlmValidationReason,
                 LlmValidationEvidenceSummary = string.IsNullOrWhiteSpace(finding.LlmValidationEvidenceSummary) ? null : finding.LlmValidationEvidenceSummary,
                 LlmIsSensitive = finding.LlmIsSensitive,
-                LlmSensitivityReason = string.IsNullOrWhiteSpace(finding.LlmSensitivityReason) ? null : finding.LlmSensitivityReason,
+                LlmSensitivityReason = finding.LlmIsSensitive == true ? CliFindingFormatter.SelectSensitivityReason(finding) : null,
+                LlmFilterMatched = finding.LlmFilterMatched,
+                LlmFilterReason = finding.LlmFilterReason,
                 LlmValidatedAtUtc = finding.LlmValidatedAt
             }));
     }
@@ -338,6 +340,11 @@ internal sealed class CliOutputCapture
             var path = finding.IsMetadata ? CliFindingFormatter.FormatMetadataPath(finding.ResourcePath) : finding.ResourcePath;
             await writer.WriteLineAsync($"  Path: {path}");
             if (!finding.IsMetadata) await writer.WriteLineAsync($"  Evidence: {finding.Evidence ?? finding.Snippet}");
+            if (finding.LlmIsSensitive == true || finding.LlmFilterMatched == true)
+            {
+                foreach (var line in CliFindingFormatter.FormatLlmReasonLines(CliAnalysisRunner.ToIssue(finding)))
+                    await writer.WriteLineAsync(line);
+            }
             if (_verbose)
             {
                 await writer.WriteLineAsync($"  Owner: {finding.Owner ?? "Unknown"}");

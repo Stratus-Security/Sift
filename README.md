@@ -93,6 +93,10 @@ Add `--output findings.log` for a text report, or `--output findings.json --outp
 
 `--llm-validate` checks content and metadata findings with a local Ollama model. Built-in rule validators run first. The summary shows accepted, rejected, skipped and failed checks.
 
+Use `--llm-filter "Keep payroll records with bank details. Exclude blank templates." --ollama-model MODEL_NAME` to select findings with your own criteria. It works during a scan or when [reviewing saved findings](docs/scans/analyze.md#use-your-own-filter).
+
+Ollama generation waits for a response by default. Set `--llm-timeout-seconds` to apply a per-request deadline.
+
 `--insecure` skips certificate validation for Sift's outbound HTTPS requests and Linux LDAPS discovery for that run. Prefer trusting the issuing CA. See each [scan guide](#run-a-scan) for source-specific options and `.\sift.exe <command> --help` for the complete flag list.
 
 ## Resume a scan
@@ -104,6 +108,8 @@ sift resume atlassian-1 --output findings.json --output-format json
 ```
 
 `sift resume` restores the saved target and settings. It prefers unfinished scans and asks for an ID if several scans qualify. IDs use the scan type and a number, like `atlassian-1` or `local-2`. Use the original credentials or sign in again. The report includes earlier findings, even if the original scan had no `--output`. Sift keeps one local copy of the findings per saved scan in the resume directory.
+
+To clear a saved Ollama timeout, use `sift resume <id> --llm-timeout-seconds 0`.
 
 If rules changed, Sift asks before applying the new rules to remaining work. Use `--accept-rule-change` in scripts, or start a fresh scan to apply the new rules to everything. Missing or unreadable progress fails with an error.
 

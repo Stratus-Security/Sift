@@ -67,5 +67,9 @@ internal sealed class CliOutputFindingRecord
     public string? LlmValidationEvidenceSummary { get; set; }
     public bool? LlmIsSensitive { get; set; }
     public string? LlmSensitivityReason { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LlmFilterMatched { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LlmFilterReason { get; set; }
     public DateTime? LlmValidatedAtUtc { get; set; }
 }

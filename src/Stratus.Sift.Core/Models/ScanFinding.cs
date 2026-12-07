@@ -39,5 +39,7 @@ public sealed class ScanFinding
     public string LlmValidationEvidenceSummary { get; set; } = string.Empty;
     public bool? LlmIsSensitive { get; set; }
     public string LlmSensitivityReason { get; set; } = string.Empty;
+    public bool? LlmFilterMatched { get; set; }
+    public string? LlmFilterReason { get; set; }
     public DateTime? LlmValidatedAt { get; set; }
 }
