@@ -42,7 +42,8 @@ internal static class CliScanRunner
     {
         trackScan &= !enumerateOnly;
         var effectiveOutputOptions = ResolveOutputOptions(outputOptions, fullScan);
-        await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, () => Program.CreateHost(insecure), cancellationToken);
+        await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, () => Program.CreateHost(insecure), cancellationToken,
+            validateWithLlm: llmOptions?.Enabled == true);
         var throttleNotifications = session.Host.Services.GetRequiredService<ThrottleNotificationHub>();
         var checkpointStore = checkpointStoreOverride ?? session.Host.Services.GetRequiredService<CliCheckpointStore>();
         var resumeStore = resumeStoreOverride ?? session.Host.Services.GetRequiredService<CliResumeStore>();
@@ -95,7 +96,7 @@ internal static class CliScanRunner
         run?.SetContentOptions(CliContentOptions.Capture(scanOptions));
         var ruleFingerprints = CliResumeIdentity.GetCompatibleRuleFingerprints(
             providerName, rulesPath, session.RuleFingerprint, includeLegacyCandidates: run?.AdoptLegacy == true,
-            legacyCustomFingerprint: session.LegacyCustomRuleFingerprint);
+            legacyFingerprints: session.LegacyRuleFingerprints);
         string GetConnectorScope(string ruleFingerprint) => CliResumeIdentity.CreateConnectorScope(
             providerName,
             config,
@@ -359,7 +360,8 @@ internal static class CliScanRunner
             queueCapacity,
             performanceOptions.MaxReadBytesPerSecond,
             performanceOptions.DiagnosticsOutputPath);
-        await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, () => Program.CreateHost(insecure), cancellationToken);
+        await using var session = await CliScannerBootstrap.InitializeScannerAsync(rulesPath, () => Program.CreateHost(insecure), cancellationToken,
+            validateWithLlm: llmOptions?.Enabled == true);
         var fileScanner = session.Host.Services.GetRequiredService<FileScanner>();
         var standardEnumerator = session.Host.Services.GetRequiredService<StandardFileSystemEnumerator>();
         var resumeStore = session.Host.Services.GetRequiredService<CliResumeStore>();
@@ -918,7 +920,7 @@ internal static class CliScanRunner
             scanOptions,
             onIssueFound: async issue =>
             {
-                var validatedIssue = await CliLlmValidationSupport.ValidateFindingAsync(llmValidator, issue, llmOptions, cancellationToken);
+                var validatedIssue = await CliLlmValidationSupport.ValidateFindingAsync(llmValidator, issue, llmOptions, display, cancellationToken);
                 if (validatedIssue == null)
                 {
                     return;
@@ -1012,7 +1014,7 @@ internal static class CliScanRunner
         var currentRules = session.RuleFingerprint;
         if (run?.AdoptLegacy != true) return currentRules;
         foreach (var (fingerprint, _) in CliResumeIdentity.GetCompatibleRuleFingerprints(
-            string.Empty, null, currentRules, includeLegacyCandidates: true, legacyCustomFingerprint: session.LegacyCustomRuleFingerprint))
+            string.Empty, null, currentRules, includeLegacyCandidates: true, legacyFingerprints: session.LegacyRuleFingerprints))
         {
             if (!hasProgress(fingerprint)) continue;
             if (!CliResumeIdentity.RulesMatch(fingerprint, currentRules))
@@ -1206,7 +1208,7 @@ internal static class CliScanRunner
                             cancellationToken: cancellationToken);
 
                         var findings = result.Issues as List<ScanFinding> ?? result.Issues.ToList();
-                        var validatedFindings = await ValidateFindingsAsync(findings, llmValidator, llmOptions, cancellationToken);
+                        var validatedFindings = await ValidateFindingsAsync(findings, llmValidator, llmOptions, display, cancellationToken);
                         foreach (var finding in validatedFindings)
                             finding.LastEditedAtUtc = new DateTimeOffset(DateTime.SpecifyKind(entry.Modified, DateTimeKind.Utc));
                         ReportFindings(display, validatedFindings, entry);
@@ -1322,6 +1324,7 @@ internal static class CliScanRunner
         List<ScanFinding> findings,
         Stratus.Sift.Core.Validation.ILlmClassifierValidator? llmValidator,
         CliLlmOptions? llmOptions,
+        CliProgressDisplay display,
         CancellationToken cancellationToken)
     {
         if (llmValidator == null || findings.Count == 0)
@@ -1333,7 +1336,7 @@ internal static class CliScanRunner
         foreach (var finding in findings)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var accepted = await CliLlmValidationSupport.ValidateFindingAsync(llmValidator, finding, llmOptions, cancellationToken);
+            var accepted = await CliLlmValidationSupport.ValidateFindingAsync(llmValidator, finding, llmOptions, display, cancellationToken);
             if (accepted != null)
             {
                 validated.Add(accepted);

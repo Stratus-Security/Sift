@@ -24,6 +24,5 @@
         "[\\\\/]\\.gemini[\\\\/]settings\\.json$"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

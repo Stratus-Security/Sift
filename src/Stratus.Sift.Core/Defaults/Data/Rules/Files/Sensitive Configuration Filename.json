@@ -11,6 +11,5 @@
         "accounts.v4"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

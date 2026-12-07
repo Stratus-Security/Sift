@@ -17,6 +17,5 @@
         ".ovpn"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

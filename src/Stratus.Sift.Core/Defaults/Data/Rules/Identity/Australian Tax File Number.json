@@ -29,6 +29,5 @@
       ]
     }
   ],
-  "Validator": "AustralianTfn",
-  "EnableLlmValidation": false
+  "Validator": "AustralianTfn"
 }

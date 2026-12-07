@@ -148,7 +148,7 @@ public sealed class BinaryDiagnosticsRegressionTests
     {
         var classifier = new Classifier
         {
-            Id = Guid.NewGuid(), Name = "Content rule", EnableLlmValidation = false,
+            Id = Guid.NewGuid(), Name = "Content rule",
             Matches = [new ClassifierMatch { Target = RuleTarget.Content, Patterns = ["secret"], IncludedExtensions = [extension] }]
         };
         var optimizer = new ClassifierOptimizer();

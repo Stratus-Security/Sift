@@ -13,6 +13,5 @@
         ".bak"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

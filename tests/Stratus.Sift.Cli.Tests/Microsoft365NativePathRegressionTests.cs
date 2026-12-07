@@ -48,7 +48,7 @@ public sealed class Microsoft365NativePathRegressionTests
         var coverage = Microsoft365CoverageOptions.Disabled with { ReadSharing = true, ScanLibraryFields = true, ScanVersions = true };
         var file = new SharePointRestFile(rest, new(SiteUrl), new("file", "test.txt", path,
             SharePointRestClient.BuildWebUrl(new(SiteUrl), path), false, false, 6, "v1"), coverage);
-        var rules = new[] { new Classifier { Name = "Content", EnableLlmValidation = false, Matches = [new()
+        var rules = new[] { new Classifier { Name = "Content", Matches = [new()
             { Target = RuleTarget.Content, Patterns = ["secret"], IncludedExtensions = [".txt", ".json"] }] } };
         var result = await ScanAsync(new Microsoft365CoverageTests.SingleFileDrive(file), classifiers: rules);
         Assert.False(result.Incomplete);

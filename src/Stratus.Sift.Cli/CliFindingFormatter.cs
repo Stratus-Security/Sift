@@ -92,7 +92,8 @@ internal static class CliFindingFormatter
 
     internal static bool IsMetadataFinding(ScanFinding finding)
     {
-        return string.Equals(finding.RedactedValue, "[METADATA MATCH]", StringComparison.Ordinal)
+        return finding.MetadataTarget.HasValue
+            || string.Equals(finding.RedactedValue, "[METADATA MATCH]", StringComparison.Ordinal)
             || (string.IsNullOrWhiteSpace(finding.RedactedValue) && string.IsNullOrWhiteSpace(finding.Snippet));
     }
 

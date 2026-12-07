@@ -31,6 +31,5 @@
         "[\\\\/](?:chroma|langchain|langsmith|open-webui)[\\\\/].*\\.(?:db|jsonl|ndjson|sqlite|sqlite3)$"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

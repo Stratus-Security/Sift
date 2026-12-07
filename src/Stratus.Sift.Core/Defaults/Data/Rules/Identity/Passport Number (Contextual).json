@@ -30,6 +30,5 @@
       ]
     }
   ],
-  "Validator": "ContextualIdentifier",
-  "EnableLlmValidation": false
+  "Validator": "ContextualIdentifier"
 }

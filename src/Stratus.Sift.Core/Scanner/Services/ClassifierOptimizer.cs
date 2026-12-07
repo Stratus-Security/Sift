@@ -10,7 +10,10 @@ namespace Stratus.Sift.Scanner.Services;
 
 public class ClassifierOptimizer
 {
-    public readonly record struct MetadataMatch(Classifier Classifier, RuleTarget Target, string ResourcePath, bool IsLiteral);
+    public readonly record struct MetadataMatch(Classifier Classifier, RuleTarget Target, string ResourcePath, bool IsLiteral)
+    {
+        public string? Value { get; init; }
+    }
     private readonly record struct KeywordOverlap(int Offset, string Keyword);
 
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
@@ -503,47 +506,47 @@ public class ClassifierOptimizer
 
         if (_filenameClassifiers.TryGetValue(name, out var rules))
         {
-            foreach (var r in rules) yield return new MetadataMatch(r, RuleTarget.FileName, path, true);
+            foreach (var r in rules) yield return new MetadataMatch(r, RuleTarget.FileName, path, true) { Value = name };
         }
 
         if (_filenameClassifiersCaseSensitive.TryGetValue(name, out var caseSensitiveRules))
         {
-            foreach (var r in caseSensitiveRules) yield return new MetadataMatch(r, RuleTarget.FileName, path, true);
+            foreach (var r in caseSensitiveRules) yield return new MetadataMatch(r, RuleTarget.FileName, path, true) { Value = name };
         }
 
         if (_extensionClassifiers.TryGetValue(ext.TrimStart('*'), out var extRules))
         {
-            foreach (var r in extRules) yield return new MetadataMatch(r, RuleTarget.FileExtension, path, true);
+            foreach (var r in extRules) yield return new MetadataMatch(r, RuleTarget.FileExtension, path, true) { Value = ext };
         }
 
         if (_extensionClassifiersCaseSensitive.TryGetValue(ext.TrimStart('*'), out var caseSensitiveExtensionRules))
         {
-            foreach (var r in caseSensitiveExtensionRules) yield return new MetadataMatch(r, RuleTarget.FileExtension, path, true);
+            foreach (var r in caseSensitiveExtensionRules) yield return new MetadataMatch(r, RuleTarget.FileExtension, path, true) { Value = ext };
         }
 
         foreach (var (regex, rule) in _regexExtensionClassifiers)
         {
             if (TryIsMatch(regex, ext, rule))
-                yield return new MetadataMatch(rule, RuleTarget.FileExtension, path, false);
+                yield return new MetadataMatch(rule, RuleTarget.FileExtension, path, false) { Value = ext };
         }
 
         foreach (var (directoryName, directoryPath) in GetDirectoryNames(path))
         {
             if (_directoryNameClassifiers.TryGetValue(directoryName, out var directoryRules))
             {
-                foreach (var r in directoryRules) yield return new MetadataMatch(r, RuleTarget.DirectoryName, directoryPath, true);
+                foreach (var r in directoryRules) yield return new MetadataMatch(r, RuleTarget.DirectoryName, directoryPath, true) { Value = directoryName };
             }
 
             if (_directoryNameClassifiersCaseSensitive.TryGetValue(directoryName, out var caseSensitiveDirectoryRules))
             {
-                foreach (var r in caseSensitiveDirectoryRules) yield return new MetadataMatch(r, RuleTarget.DirectoryName, directoryPath, true);
+                foreach (var r in caseSensitiveDirectoryRules) yield return new MetadataMatch(r, RuleTarget.DirectoryName, directoryPath, true) { Value = directoryName };
             }
 
             foreach (var (regex, rule) in _regexDirectoryNameClassifiers)
             {
                 if (TryIsMatch(regex, directoryName, rule))
                 {
-                    yield return new MetadataMatch(rule, RuleTarget.DirectoryName, directoryPath, false);
+                    yield return new MetadataMatch(rule, RuleTarget.DirectoryName, directoryPath, false) { Value = directoryName };
                 }
             }
         }
@@ -556,19 +559,19 @@ public class ClassifierOptimizer
                 if (_shareNameClassifiers.TryGetValue(share, out var shareRules))
                 {
                     var shareRoot = GetShareRoot(path);
-                    foreach (var r in shareRules) yield return new MetadataMatch(r, RuleTarget.ShareName, shareRoot, true);
+                    foreach (var r in shareRules) yield return new MetadataMatch(r, RuleTarget.ShareName, shareRoot, true) { Value = share };
                 }
 
                 if (_shareNameClassifiersCaseSensitive.TryGetValue(share, out var caseSensitiveShareRules))
                 {
                     var shareRoot = GetShareRoot(path);
-                    foreach (var r in caseSensitiveShareRules) yield return new MetadataMatch(r, RuleTarget.ShareName, shareRoot, true);
+                    foreach (var r in caseSensitiveShareRules) yield return new MetadataMatch(r, RuleTarget.ShareName, shareRoot, true) { Value = share };
                 }
 
                 foreach (var (regex, rule) in _regexShareNameClassifiers)
                 {
                     if (TryIsMatch(regex, share, rule))
-                        yield return new MetadataMatch(rule, RuleTarget.ShareName, GetShareRoot(path), false);
+                        yield return new MetadataMatch(rule, RuleTarget.ShareName, GetShareRoot(path), false) { Value = share };
                 }
             }
         }
@@ -577,7 +580,7 @@ public class ClassifierOptimizer
         {
             if (TryIsMatch(regex, name, rule))
             {
-                yield return new MetadataMatch(rule, RuleTarget.FileName, path, false);
+                yield return new MetadataMatch(rule, RuleTarget.FileName, path, false) { Value = name };
             }
         }
 
@@ -586,7 +589,7 @@ public class ClassifierOptimizer
             var matchIndex = path.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
             if (matchIndex >= 0)
             {
-                yield return new MetadataMatch(rule, RuleTarget.DirectoryPath, CanonicalizeMatchedPath(path, matchIndex, prefix.Length), true);
+                yield return new MetadataMatch(rule, RuleTarget.DirectoryPath, CanonicalizeMatchedPath(path, matchIndex, prefix.Length), true) { Value = path };
             }
         }
 
@@ -595,7 +598,7 @@ public class ClassifierOptimizer
             var matchIndex = path.IndexOf(prefix, StringComparison.Ordinal);
             if (matchIndex >= 0)
             {
-                yield return new MetadataMatch(rule, RuleTarget.DirectoryPath, CanonicalizeMatchedPath(path, matchIndex, prefix.Length), true);
+                yield return new MetadataMatch(rule, RuleTarget.DirectoryPath, CanonicalizeMatchedPath(path, matchIndex, prefix.Length), true) { Value = path };
             }
         }
 
@@ -604,7 +607,7 @@ public class ClassifierOptimizer
             var match = TryMatch(regex, path, rule);
             if (match is { Success: true })
             {
-                yield return new MetadataMatch(rule, RuleTarget.DirectoryPath, CanonicalizeMatchedPath(path, match.Index, match.Length), false);
+                yield return new MetadataMatch(rule, RuleTarget.DirectoryPath, CanonicalizeMatchedPath(path, match.Index, match.Length), false) { Value = path };
             }
         }
     }

@@ -939,7 +939,7 @@ internal static class CliCommandFactory
 
         var llmValidateOption = new Option<bool>("--llm-validate")
         {
-            Description = "Validate classifier matches with a local Ollama model before reporting findings."
+            Description = "Validate content and metadata findings with a local Ollama model."
         };
 
         var llmSensitiveOnlyOption = new Option<bool>("--llm-sensitive-only")
@@ -1457,7 +1457,7 @@ internal static class CliCommandFactory
 
         var llmValidateOption = new Option<bool>("--llm-validate")
         {
-            Description = "Validate classifier matches with a local Ollama model before reporting findings."
+            Description = "Validate content and metadata findings with a local Ollama model."
         };
 
         var llmSensitiveOnlyOption = new Option<bool>("--llm-sensitive-only")

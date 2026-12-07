@@ -11,6 +11,5 @@
         "ADMIN$"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

@@ -95,6 +95,7 @@ internal sealed class CliOutputCapture
             {
                 RuleName = finding.RuleName,
                 ClassifierName = finding.ClassifierName,
+                ClassifierDescription = finding.ClassifierDescription,
                 ResourcePath = resourcePath,
                 Severity = finding.Severity.ToString(),
                 ConfidenceLevel = finding.ConfidenceLevel.ToString(),
@@ -102,6 +103,8 @@ internal sealed class CliOutputCapture
                 Owner = _verbose ? finding.Owner : null,
                 LastEditedAtLocal = _verbose ? finding.LastEditedAtUtc?.ToLocalTime() : null,
                 IsMetadata = CliFindingFormatter.IsMetadataFinding(finding),
+                MetadataTarget = finding.MetadataTarget,
+                MetadataValue = finding.MetadataValue,
                 Evidence = evidence,
                 RedactedValue = finding.RedactedValue,
                 Snippet = finding.Snippet,

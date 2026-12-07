@@ -24,6 +24,81 @@ public sealed class CliLlmThinkingTests
     }
 
     [Theory]
+    [InlineData(RuleTarget.FileName, "example.txt", "example.txt")]
+    [InlineData(RuleTarget.FileExtension, "", "(no extension)")]
+    [InlineData(null, null, "https://example.test/archive/view")]
+    public async Task Validator_CanReviewMetadataFromNewAndOldReports(RuleTarget? target, string? value, string expected)
+    {
+        var prompt = string.Empty;
+        using var handler = new OllamaHandler(text => { prompt = text; return AcceptedVerdict; });
+        using var client = new HttpClient(handler);
+        var validator = new OllamaLlmClassifierValidator(client, new OllamaLlmValidatorOptions { Model = "fixture-model" });
+        var finding = CliAnalysisRunner.ToIssue(new CliOutputFindingRecord
+        {
+            IsMetadata = true,
+            MetadataTarget = target,
+            MetadataValue = value,
+            ResourcePath = "https://example.test/archive/view",
+            ClassifierName = "Example metadata"
+        });
+        await using var display = new CliProgressDisplay("Metadata validation test");
+
+        var accepted = await CliLlmValidationSupport.ValidateFindingAsync(validator, finding, null, display);
+
+        Assert.Same(finding, accepted);
+        Assert.Equal(LlmValidationStatus.Accepted, finding.LlmValidationStatus);
+        Assert.Contains($"MetadataValue:{Environment.NewLine}{expected}{Environment.NewLine}", prompt, StringComparison.Ordinal);
+        if (target.HasValue) Assert.Contains($"MetadataTarget: {target}", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("[METADATA MATCH]", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Validator_ReusesVerdictsOnlyForTheSamePrompt()
+    {
+        using var handler = new OllamaHandler(prompt =>
+            prompt.Contains("/fixtures/", StringComparison.Ordinal) || prompt.Contains("Sample template.", StringComparison.Ordinal)
+                ? """{"isMatch":false,"isSensitive":false}"""
+                : AcceptedVerdict);
+        using var client = new HttpClient(handler);
+        var validator = new OllamaLlmClassifierValidator(client, new OllamaLlmValidatorOptions { Model = "fixture-model" });
+        var request = new LlmValidationRequest
+        {
+            ClassifierName = "Fixture",
+            ResourcePath = "/fixtures/config.txt",
+            Candidate = "fixture-value",
+            Snippet = "assignment=fixture-value",
+            Context = "Application configuration."
+        };
+
+        Assert.Equal(LlmValidationStatus.Rejected, (await validator.ValidateAsync(request)).Status);
+        request.ResourcePath = "/app/config.txt";
+        Assert.Equal(LlmValidationStatus.Accepted, (await validator.ValidateAsync(request)).Status);
+        Assert.Equal(LlmValidationStatus.Accepted, (await validator.ValidateAsync(request)).Status);
+        request.Context = "Sample template.";
+        Assert.Equal(LlmValidationStatus.Rejected, (await validator.ValidateAsync(request)).Status);
+        Assert.Equal(3, handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"isMatch\":true}")]
+    [InlineData("")]
+    public async Task Validator_RetriesAfterAnIncompleteVerdict(string invalidVerdict)
+    {
+        var answer = invalidVerdict;
+        using var handler = new OllamaHandler(_ => answer);
+        using var client = new HttpClient(handler);
+        var validator = new OllamaLlmClassifierValidator(client, new OllamaLlmValidatorOptions { Model = "fixture-model" });
+        var request = new LlmValidationRequest { ClassifierName = "Fixture", Candidate = "fixture-value" };
+
+        Assert.Equal(LlmValidationStatus.Error, (await validator.ValidateAsync(request)).Status);
+        answer = AcceptedVerdict;
+        Assert.Equal(LlmValidationStatus.Accepted, (await validator.ValidateAsync(request)).Status);
+        Assert.Equal(LlmValidationStatus.Accepted, (await validator.ValidateAsync(request)).Status);
+        Assert.Equal(2, handler.Requests);
+    }
+
+    [Theory]
     [InlineData(LlmThinkingLevel.Off, "false")]
     [InlineData(LlmThinkingLevel.On, "true")]
     [InlineData(LlmThinkingLevel.Low, "\"low\"")]
@@ -116,9 +191,12 @@ public sealed class CliLlmThinkingTests
         public HttpClient CreateClient(string name) => client;
     }
 
-    private sealed class OllamaHandler : HttpMessageHandler
+    private const string AcceptedVerdict = """{"isMatch":true,"isSensitive":true,"evidenceSummary":"Real secret.","sensitivityReason":"Exposes a credential."}""";
+
+    private sealed class OllamaHandler(Func<string, string>? verdict = null) : HttpMessageHandler
     {
         public string? ThinkJson { get; private set; }
+        public int Requests { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -126,11 +204,12 @@ public sealed class CliLlmThinkingTests
             Assert.Equal("/api/generate", request.RequestUri?.AbsolutePath);
             using var document = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
             ThinkJson = document.RootElement.GetProperty("think").GetRawText();
+            Requests++;
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new
                 {
-                    response = """{"isMatch":true,"isSensitive":true,"evidenceSummary":"Real secret.","sensitivityReason":"Exposes a credential."}"""
+                    response = verdict?.Invoke(document.RootElement.GetProperty("prompt").GetString()!) ?? AcceptedVerdict
                 }))
             };
         }

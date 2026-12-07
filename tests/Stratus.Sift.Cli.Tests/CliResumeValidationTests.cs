@@ -30,19 +30,31 @@ public sealed class CliResumeValidationTests
             await using var session = await CliScannerBootstrap.InitializeScannerAsync(directory, () => Program.CreateHost());
 
             Assert.Equal(changed, original != session.RuleFingerprint);
-            Assert.Equal(changed ? original : null, session.LegacyCustomRuleFingerprint);
+            Assert.Equal(changed ? new[] { original } : Array.Empty<string>(), session.LegacyRuleFingerprints);
             if (changed)
             {
                 Assert.False(CliResumeIdentity.RulesMatch(original, session.RuleFingerprint));
                 Assert.Contains((original, null), CliResumeIdentity.GetCompatibleRuleFingerprints(
                     "Atlassian", directory, session.RuleFingerprint, includeLegacyCandidates: true,
-                    legacyCustomFingerprint: session.LegacyCustomRuleFingerprint));
+                    legacyFingerprints: session.LegacyRuleFingerprints));
             }
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task BundledLlmRuns_RequireConfirmationForThePriorValidationBehavior()
+    {
+        await using var session = await CliScannerBootstrap.InitializeScannerAsync(null, () => Program.CreateHost(), validateWithLlm: true);
+        var previous = CliResumeIdentity.BundledRulesFromLegacyReleases;
+
+        Assert.Equal(previous, Assert.Single(session.LegacyRuleFingerprints));
+        Assert.False(CliResumeIdentity.RulesMatch(previous, session.RuleFingerprint));
+        Assert.Single(CliResumeIdentity.GetCompatibleRuleFingerprints("Atlassian", null, session.RuleFingerprint,
+            includeLegacyCandidates: true, legacyFingerprints: session.LegacyRuleFingerprints), candidate => candidate.Fingerprint == previous);
     }
 
     [Fact]

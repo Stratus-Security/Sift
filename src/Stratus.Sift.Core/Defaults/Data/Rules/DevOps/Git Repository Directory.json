@@ -11,6 +11,5 @@
         ".git"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

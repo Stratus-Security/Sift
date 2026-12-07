@@ -89,7 +89,9 @@ Throughput is unlimited by default, as used above. Resource limits can be set ex
 
 Add `--output findings.log` for a text report, or `--output findings.json --output-format json` for JSON. A new scan replaces the output file.
 
-`--enum-only` lists discovered roots without reading content. `--binary` extracts text from supported documents. `--rules <folder>` uses [custom JSON rules](#sifting-rules). `--threads` and `--max-read-mib-per-second` limit filesystem scan load. `--llm-validate` uses a local Ollama model; normal scans do not require Ollama.
+`--enum-only` lists discovered roots without reading content. `--binary` extracts text from supported documents. `--rules <folder>` uses [custom JSON rules](#sifting-rules). `--threads` and `--max-read-mib-per-second` limit filesystem scan load.
+
+`--llm-validate` checks content and metadata findings with a local Ollama model. Built-in rule validators run first. The summary shows accepted, rejected, skipped and failed checks.
 
 `--insecure` skips certificate validation for Sift's outbound HTTPS requests and Linux LDAPS discovery for that run. Prefer trusting the issuing CA. See each [scan guide](#run-a-scan) for source-specific options and `.\sift.exe <command> --help` for the complete flag list.
 
@@ -282,7 +284,6 @@ Create `acme-token.json`:
       "ExtensionProfile": "SourceAndConfig"
     }
   ],
-  "EnableLlmValidation": false,
   "ExcludePaths": [ "*/test-fixtures/*", "*\\\\test-fixtures\\\\*" ]
 }
 ```
@@ -299,7 +300,6 @@ A sifting rule requires `Name`, `Severity`, and `Matches`, including in `SubRule
 | `Enabled` | No | Enables the rule. The default is `true`. |
 | `Validator` | No | Built-in validation step used after a pattern matches. |
 | `EntropyThreshold` | No | Minimum Shannon entropy for the matched value. `0`, the default, disables this check. |
-| `EnableLlmValidation` | No | Allows the match to be checked when the scan uses `--llm-validate`. The default is `true`, but no LLM is called unless that command option is supplied. |
 | `MinMatchCount` | No | Number of matches required on one item before a finding is kept. The default is `1`. |
 | `IncludePaths` | No | Allowlist of full-path wildcard expressions. |
 | `ExcludePaths` | No | Blocklist of full-path wildcard expressions. |
@@ -411,6 +411,7 @@ A `DirectoryPath` ignore pattern without wildcards matches the beginning of the 
 
 - Add `"Severity": "Medium"` or `"Target": "Content"` wherever an older rule relied on those defaults.
 - Set `"IsLiteral": true` for filenames, extensions, directory names, and share names that should still match exactly. Mark plain-text path patterns as literal to preserve substring matching. Put literal values and regexes in separate match blocks when a rule needs both.
+- Remove `EnableLlmValidation`. The scan's `--llm-validate` option now applies to every finding.
 
 Bundled rules already use explicit literals where needed.
 

@@ -11,6 +11,5 @@
         "[\\\\/]SMS[\\\\/]data[\\\\/]Policy\\.xml$"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

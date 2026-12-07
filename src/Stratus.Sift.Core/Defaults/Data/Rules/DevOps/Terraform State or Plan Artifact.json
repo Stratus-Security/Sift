@@ -17,6 +17,5 @@
         "^(?:tfplan|.*\\.tfplan|.*\\.tfstate\\.backup)$"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

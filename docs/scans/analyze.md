@@ -33,7 +33,7 @@ Start Ollama, choose an installed model, and replace `MODEL_NAME` below with its
 .\sift.exe analyze --input findings.json --llm-validate --ollama-model MODEL_NAME --sensitive-only --output reviewed.log
 ```
 
-With `--llm-validate`, `--sensitive-only` uses the **new** model verdict. Sift's default Ollama endpoint is `http://localhost:11434`.
+`--llm-validate` reviews saved content and metadata findings. `--sensitive-only` uses the new verdict. Sift's default Ollama endpoint is `http://localhost:11434`.
 
 | Option | When to use it |
 | --- | --- |

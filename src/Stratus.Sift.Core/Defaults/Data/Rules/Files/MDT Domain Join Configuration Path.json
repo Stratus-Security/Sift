@@ -9,6 +9,5 @@
         "[\\\\/]control[\\\\/]customsettings\\.ini$"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

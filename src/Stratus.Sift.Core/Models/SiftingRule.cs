@@ -14,7 +14,6 @@ public sealed class SiftingRule
     public List<ClassifierMatch> Matches { get; set; } = [];
     public string? Validator { get; set; }
     public double EntropyThreshold { get; set; }
-    public bool EnableLlmValidation { get; set; } = true;
     public int MinMatchCount { get; set; } = 1;
     public List<string> IncludePaths { get; set; } = [];
     public List<string> ExcludePaths { get; set; } = [];

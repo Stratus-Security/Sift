@@ -11,8 +11,7 @@
           ".gitconfig"
         ]
       }
-    ],
-    "EnableLlmValidation": false
+    ]
   },
   {
     "Name": "Git Credential File",
@@ -26,7 +25,6 @@
           ".git-credentials"
         ]
       }
-    ],
-    "EnableLlmValidation": false
+    ]
   }
 ]

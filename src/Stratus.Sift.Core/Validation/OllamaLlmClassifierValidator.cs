@@ -10,7 +10,7 @@ namespace Stratus.Sift.Core.Validation;
 
 public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidator
 {
-    public const string PromptVersion = "classifier-validation.v4";
+    public const string PromptVersion = "classifier-validation.v5";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly OllamaJsonContext JsonContext = new(JsonOptions);
@@ -56,13 +56,15 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
             return Task.FromResult(LlmValidationResult.Skipped("No candidate value available for classifier-level LLM validation.", request.PromptVersion));
         }
 
-        var cacheKey = BuildCacheKey(request);
+        var prompt = BuildPrompt(request);
+        var cacheKey = string.Join('|', _options.Model, _options.ThinkingLevel, request.PromptVersion, ComputeSha256(prompt));
         if (_resultCache.TryGetValue(cacheKey, out var cached))
         {
             return Task.FromResult(cached);
         }
 
-        var lazy = _inflight.GetOrAdd(cacheKey, _ => new Lazy<Task<LlmValidationResult>>(() => ExecuteValidationAsync(request, cancellationToken)));
+        var lazy = _inflight.GetOrAdd(cacheKey, _ => new Lazy<Task<LlmValidationResult>>(
+            () => ExecuteValidationAsync(prompt, request.PromptVersion, cancellationToken)));
         return CompleteAsync(cacheKey, lazy);
     }
 
@@ -71,16 +73,19 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
         try
         {
             var result = await lazyTask.Value;
-            _resultCache[cacheKey] = result;
+            if (result.Status is LlmValidationStatus.Accepted or LlmValidationStatus.Rejected)
+            {
+                _resultCache[cacheKey] = result;
+            }
             return result;
         }
         finally
         {
-            _inflight.TryRemove(cacheKey, out _);
+            _inflight.TryRemove(new KeyValuePair<string, Lazy<Task<LlmValidationResult>>>(cacheKey, lazyTask));
         }
     }
 
-    private async Task<LlmValidationResult> ExecuteValidationAsync(LlmValidationRequest request, CancellationToken cancellationToken)
+    private async Task<LlmValidationResult> ExecuteValidationAsync(string prompt, string promptVersion, CancellationToken cancellationToken)
     {
         await _requestGate.WaitAsync(cancellationToken);
         try
@@ -88,7 +93,6 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _options.TimeoutSeconds)));
 
-            var prompt = BuildPrompt(request);
             var payload = new OllamaGenerateRequest
             {
                 Model = _options.Model,
@@ -116,13 +120,13 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
             var raw = ollamaResponse?.Response?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(raw))
             {
-                return LlmValidationResult.Error("Ollama returned an empty response.", request.PromptVersion, _options.Model);
+                return LlmValidationResult.Error("Ollama returned an empty response.", promptVersion, _options.Model);
             }
 
             var verdict = ParseVerdict(raw);
             if (verdict == null)
             {
-                var error = LlmValidationResult.Error("Ollama returned invalid JSON for classifier validation.", request.PromptVersion, _options.Model);
+                var error = LlmValidationResult.Error("Ollama returned an invalid or incomplete classifier verdict.", promptVersion, _options.Model);
                 error.RawResponse = raw;
                 error.ValidatedAtUtc = DateTime.UtcNow;
                 return error;
@@ -136,18 +140,18 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
                 EvidenceSummary = verdict.EvidenceSummary ?? string.Empty,
                 IsSensitive = verdict.IsSensitive,
                 SensitivityReason = ResolveSensitivityReason(verdict),
-                PromptVersion = request.PromptVersion,
+                PromptVersion = promptVersion,
                 RawResponse = raw,
                 ValidatedAtUtc = DateTime.UtcNow
             };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return LlmValidationResult.Error("Ollama validation timed out.", request.PromptVersion, _options.Model);
+            return LlmValidationResult.Error("Ollama validation timed out.", promptVersion, _options.Model);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return LlmValidationResult.Error(ex.GetBaseException().Message, request.PromptVersion, _options.Model);
+            return LlmValidationResult.Error(ex.GetBaseException().Message, promptVersion, _options.Model);
         }
         finally
         {
@@ -161,16 +165,22 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
         var snippet = TrimForPrompt(request.Snippet, _options.MaxSnippetLength);
         var context = TrimForPrompt(request.Context, _options.MaxContextLength);
         var builder = new StringBuilder();
-        builder.AppendLine("You validate whether a detected secret/data match really belongs to the named classifier.");
+        builder.AppendLine("You validate whether a finding belongs to the named classifier.");
         builder.AppendLine("You must return structured JSON matching the provided schema.");
-        builder.AppendLine("Assess two separate questions:");
-        builder.AppendLine("1. Does the candidate actually match the named classifier?");
-        builder.AppendLine("2. Should this finding be treated as sensitive?");
-        builder.AppendLine("Treat the classifier decision as 'real instance of the data', not merely 'string matches the format'.");
-        builder.AppendLine("A finding is sensitive when it exposes or strongly indicates real credentials, identity documents, financial/regulated data, or insecure credential storage/configuration.");
-        builder.AppendLine("This can include scripts or configs with inline credentials, stored secrets, reversible password blobs, or nearby context indicating insecure secret handling.");
-        builder.AppendLine("If the content looks like documentation, samples, placeholders, templates, demo/test fixtures, tutorials, mocked values, or inert metadata, set isMatch=false even if the token format looks valid.");
-        builder.AppendLine("Only set isMatch=true when the candidate and surrounding context indicate an actual instance of the named data type rather than an example or placeholder.");
+        builder.AppendLine("Decide whether the evidence supports the classifier and independently whether the finding should be treated as sensitive.");
+        if (request.IsMetadata)
+        {
+            builder.AppendLine("The candidate is item metadata, such as a filename, extension, directory, path, or share name. Judge whether that metadata plausibly identifies the kind of artifact named by the classifier.");
+            builder.AppendLine("A matching artifact can be identified from its metadata. Base the sensitivity decision on what the metadata indicates. Keep any claims about file contents out of the verdict.");
+        }
+        else
+        {
+            builder.AppendLine("Treat the classifier decision as 'real instance of the data', not merely 'string matches the format'.");
+            builder.AppendLine("A finding is sensitive when it exposes or strongly indicates real credentials, identity documents, financial/regulated data, or insecure credential storage/configuration.");
+            builder.AppendLine("This can include scripts or configs with inline credentials, stored secrets, reversible password blobs, or nearby context indicating insecure secret handling.");
+            builder.AppendLine("If the content looks like documentation, samples, placeholders, templates, demo/test fixtures, tutorials, mocked values, or inert metadata, set isMatch=false even if the token format looks valid.");
+            builder.AppendLine("Only set isMatch=true when the candidate and surrounding context indicate an actual instance of the named data type rather than an example or placeholder.");
+        }
         builder.AppendLine("Keep evidenceSummary concise.");
         builder.AppendLine("If isSensitive=true, sensitivityReason must be short and concise, with no more than 1-2 sentences.");
         builder.AppendLine("If isSensitive=false, sensitivityReason should be empty unless a brief clarification is truly necessary.");
@@ -180,6 +190,10 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
         builder.AppendLine($"ClassifierDescription: {request.ClassifierDescription}");
         builder.AppendLine($"ResourcePath: {request.ResourcePath}");
         builder.AppendLine($"Extension: {request.Extension}");
+        if (request.MetadataTarget is { } target)
+        {
+            builder.AppendLine($"MetadataTarget: {target}");
+        }
         if (!string.IsNullOrWhiteSpace(request.DeterministicValidatorName))
         {
             builder.AppendLine($"DeterministicValidator: {request.DeterministicValidatorName}");
@@ -190,7 +204,7 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
             builder.AppendLine($"DeterministicConfidence: {request.DeterministicConfidence.Value:0.###}");
         }
 
-        builder.AppendLine("CandidateValue:");
+        builder.AppendLine(request.IsMetadata ? "MetadataValue:" : "CandidateValue:");
         builder.AppendLine(candidate);
         builder.AppendLine("Snippet:");
         builder.AppendLine(snippet);
@@ -200,7 +214,6 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
             builder.AppendLine(context);
         }
 
-        builder.AppendLine("Question: Does the candidate actually look like the named classifier, given the surrounding context, and should the resulting finding be treated as sensitive?");
         return builder.ToString();
     }
 
@@ -229,7 +242,7 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
         {
             return JsonSerializer.Deserialize(candidate, JsonContext.OllamaValidationVerdict);
         }
-        catch
+        catch (JsonException)
         {
             return null;
         }
@@ -248,13 +261,6 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
         }
 
         return verdict.Reason ?? string.Empty;
-    }
-
-    private string BuildCacheKey(LlmValidationRequest request)
-    {
-        var valueHash = string.IsNullOrWhiteSpace(request.ValueHash) ? ComputeSha256(request.Candidate) : request.ValueHash;
-        var snippetHash = string.IsNullOrWhiteSpace(request.SnippetHash) ? ComputeSha256(request.Snippet) : request.SnippetHash;
-        return string.Join('|', request.ClassifierName, valueHash, snippetHash, _options.Model, _options.ThinkingLevel, request.PromptVersion);
     }
 
     private Uri BuildUri(string relativePath)
@@ -305,8 +311,8 @@ public sealed partial class OllamaLlmClassifierValidator : ILlmClassifierValidat
 
     private sealed class OllamaValidationVerdict
     {
-        public bool IsMatch { get; set; }
-        public bool IsSensitive { get; set; }
+        public required bool IsMatch { get; set; }
+        public required bool IsSensitive { get; set; }
         public string? Reason { get; set; }
         public string? EvidenceSummary { get; set; }
         public string? SensitivityReason { get; set; }

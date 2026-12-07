@@ -10,6 +10,5 @@
         ".tugboat"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

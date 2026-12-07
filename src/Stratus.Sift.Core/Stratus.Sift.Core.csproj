@@ -16,6 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Stratus.Sift.Cli.Tests" />
+    <InternalsVisibleTo Include="Stratus.Sift.Connectors" />
   </ItemGroup>
 
   <ItemGroup>

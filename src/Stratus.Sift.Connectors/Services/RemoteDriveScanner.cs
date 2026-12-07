@@ -586,7 +586,7 @@ public class RemoteDriveScanner
         }
     }
 
-    private static async Task ReportMetadataIssuesAsync(
+    private async Task ReportMetadataIssuesAsync(
         IEnumerable<ClassifierOptimizer.MetadataMatch> metadataMatches,
         Dictionary<Guid, List<Policy>> policyMap,
         string exposure,
@@ -603,6 +603,8 @@ public class RemoteDriveScanner
                 continue;
             }
 
+            var confidence = 1d;
+            if (_scanner is FileScanner scanner && !scanner.TryValidateMetadataMatch(metadataMatch, out confidence)) continue;
             foreach (var policy in policies)
             {
                 await onIssueFound(new ScanFinding
@@ -610,7 +612,12 @@ public class RemoteDriveScanner
                     Id = Guid.NewGuid(),
                     RuleName = policy.Name,
                     ClassifierName = classifier.Name,
+                    ClassifierDescription = classifier.Description,
                     ResourcePath = resourcePath,
+                    MetadataTarget = metadataMatch.Target,
+                    MetadataValue = metadataMatch.Value,
+                    RedactedValue = "[METADATA MATCH]",
+                    Confidence = confidence,
                     ConfidenceLevel = ConfidenceLevel.High,
                     DetectedAt = DateTime.UtcNow,
                     IsReportOnly = policy.IsReportOnly,
@@ -619,6 +626,7 @@ public class RemoteDriveScanner
                     Owner = owner,
                     AclEntries = acls ?? [],
                     Snippet = policy.Description ?? string.Empty,
+                    LlmDeterministicValidator = classifier.Validator ?? string.Empty
                 });
             }
         }

@@ -234,6 +234,7 @@ public partial class FileScanner : IScanner
             foreach (var metadataMatch in directMetadataMatches ?? [])
             {
                 var classifier = metadataMatch.Classifier;
+                if (!TryValidateMetadataMatch(metadataMatch, out var confidence)) continue;
                 metadataClassifierMatched = true;
                 result.AddMatchedClassifier(classifier.Name);
 
@@ -249,15 +250,20 @@ public partial class FileScanner : IScanner
                             RuleName = policy.Name,
                             PolicyName = policy.Name,
                             ClassifierName = classifier.Name,
+                            ClassifierDescription = classifier.Description,
                             ResourcePath = metadataMatch.ResourcePath,
+                            MetadataTarget = metadataMatch.Target,
+                            MetadataValue = metadataMatch.Value,
                             Severity = policy.Severity,
+                            Confidence = confidence,
                             ConfidenceLevel = ConfidenceLevel.High,
                             RedactedValue = "[METADATA MATCH]",
                             Exposure = exposure,
                             Owner = owner,
                             DetectedAt = DateTime.UtcNow,
                             AclEntries = aclEntries,
-                            IsReportOnly = policy.IsReportOnly
+                            IsReportOnly = policy.IsReportOnly,
+                            LlmDeterministicValidator = classifier.Validator ?? string.Empty
                         });
 
                         if (policy.StopOnMatch)
@@ -333,7 +339,7 @@ public partial class FileScanner : IScanner
                     string extractedText = extraction.Text;
                     if (!string.IsNullOrWhiteSpace(extractedText))
                     {
-                        var bufferIssues = ScanBuffer(extractedText.AsSpan(), optimizer, scopedPolicyMap, filePath, ext, name, exposure, owner, aclEntries, subOptimizers, ruleStats, policyNameLookup);
+                        var bufferIssues = ScanBuffer(extractedText.AsSpan(), optimizer, scopedPolicyMap, filePath, ext, name, exposure, owner, aclEntries, subOptimizers, ruleStats, policyNameLookup, options.EnableLlmValidation);
                         (issues ??= new List<ScanFinding>()).AddRange(bufferIssues.Issues);
                         foreach (var c in bufferIssues.EnumerateMatchedClassifiers()) result.AddMatchedClassifier(c);
                     }
@@ -391,7 +397,7 @@ public partial class FileScanner : IScanner
                     ? null
                     : options.HeadSize;
 
-                var scanRes = await ScanStreamInternalAsync(stream, optimizer, scopedPolicyMap, filePath, ext, name, exposure, owner, aclEntries, cancellationToken, ruleStats, forwardScanLimit, ignoreRules, policyNameLookup, subOptimizers, preflightCompleted: true, rejectBinary: !options.EnableBinaryDocuments, diagnostics: options.Diagnostics);
+                var scanRes = await ScanStreamInternalAsync(stream, optimizer, scopedPolicyMap, filePath, ext, name, exposure, owner, aclEntries, cancellationToken, ruleStats, forwardScanLimit, ignoreRules, policyNameLookup, subOptimizers, preflightCompleted: true, rejectBinary: !options.EnableBinaryDocuments, options: options);
                 (issues ??= new List<ScanFinding>()).AddRange(scanRes.Issues);
                 foreach (var c in scanRes.EnumerateMatchedClassifiers()) result.AddMatchedClassifier(c);
                 result.Issues = AggregateIssues(issues, policyNameLookup);
@@ -401,7 +407,7 @@ public partial class FileScanner : IScanner
             // Full Scan
             if (effectiveFileSize!.Value <= options.MaxFileSize)
             {
-                var scanRes = await ScanStreamInternalAsync(stream, optimizer, scopedPolicyMap, filePath, ext, name, exposure, owner, aclEntries, cancellationToken, ruleStats, null, ignoreRules, policyNameLookup, subOptimizers, preflightCompleted: true, rejectBinary: !options.EnableBinaryDocuments, diagnostics: options.Diagnostics);
+                var scanRes = await ScanStreamInternalAsync(stream, optimizer, scopedPolicyMap, filePath, ext, name, exposure, owner, aclEntries, cancellationToken, ruleStats, null, ignoreRules, policyNameLookup, subOptimizers, preflightCompleted: true, rejectBinary: !options.EnableBinaryDocuments, options: options);
                 (issues ??= new List<ScanFinding>()).AddRange(scanRes.Issues);
                 foreach (var c in scanRes.EnumerateMatchedClassifiers()) result.AddMatchedClassifier(c);
                 result.Issues = AggregateIssues(issues, policyNameLookup);
@@ -410,7 +416,7 @@ public partial class FileScanner : IScanner
 
             // Large File: Head + Tail
             // Head
-            var headResults = await ScanStreamInternalAsync(stream, optimizer, scopedPolicyMap, filePath, ext, name, exposure, owner, aclEntries, cancellationToken, ruleStats, options.HeadSize, ignoreRules, policyNameLookup, subOptimizers, preflightCompleted: true, rejectBinary: !options.EnableBinaryDocuments, diagnostics: options.Diagnostics);
+            var headResults = await ScanStreamInternalAsync(stream, optimizer, scopedPolicyMap, filePath, ext, name, exposure, owner, aclEntries, cancellationToken, ruleStats, options.HeadSize, ignoreRules, policyNameLookup, subOptimizers, preflightCompleted: true, rejectBinary: !options.EnableBinaryDocuments, options: options);
             if (headResults != null)
             {
                 (issues ??= new List<ScanFinding>()).AddRange(headResults.Issues);
@@ -421,7 +427,7 @@ public partial class FileScanner : IScanner
             if (effectiveFileSize.Value > options.TailSize)
             {
                 stream.Seek(-options.TailSize, SeekOrigin.End);
-                var tailResults = await ScanStreamInternalAsync(stream, optimizer, scopedPolicyMap, filePath, ext, name, exposure, owner, aclEntries, cancellationToken, ruleStats, options.TailSize, ignoreRules, policyNameLookup, subOptimizers, preflightCompleted: true, rejectBinary: !options.EnableBinaryDocuments, diagnostics: options.Diagnostics);
+                var tailResults = await ScanStreamInternalAsync(stream, optimizer, scopedPolicyMap, filePath, ext, name, exposure, owner, aclEntries, cancellationToken, ruleStats, options.TailSize, ignoreRules, policyNameLookup, subOptimizers, preflightCompleted: true, rejectBinary: !options.EnableBinaryDocuments, options: options);
                 if (tailResults != null)
                 {
                     (issues ??= new List<ScanFinding>()).AddRange(tailResults.Issues);
@@ -889,7 +895,7 @@ public partial class FileScanner : IScanner
             return await ScanStreamInternalAsync(Stream.Null, plan.Optimizer, scopedPolicyMap,
                 virtualPath, extension, name, exposure, owner, aclEntries, cancellationToken,
                 ruleStats, limitBytes: 0, ignoreRules: plan.IgnoreRules, policyLookup: plan.PolicyNameLookup,
-                diagnostics: options.Diagnostics);
+                options: options);
         }
         if (options.EnableBinaryDocuments && _contentExtractor.Supports(extension))
         {
@@ -908,7 +914,7 @@ public partial class FileScanner : IScanner
                 limitBytes: 0,
                 plan.IgnoreRules,
                 plan.PolicyNameLookup,
-                diagnostics: options.Diagnostics);
+                options: options);
             var issues = result.Issues as List<ScanFinding> ?? result.Issues.ToList();
 
             var extraction = _contentExtractor.ExtractWithResult(stream, extension, options, cancellationToken);
@@ -930,7 +936,8 @@ public partial class FileScanner : IScanner
                     owner,
                     aclEntries,
                     ruleStats: ruleStats,
-                    policyLookup: plan.PolicyNameLookup);
+                    policyLookup: plan.PolicyNameLookup,
+                    enableLlmValidation: options.EnableLlmValidation);
                 AddScanResult(result, ref issues, extractedResult);
             }
 
@@ -957,7 +964,7 @@ public partial class FileScanner : IScanner
             plan.IgnoreRules,
             plan.PolicyNameLookup,
             rejectBinary: !options.EnableBinaryDocuments,
-            diagnostics: options.Diagnostics);
+            options: options);
         if (forwardScanLimit.HasValue) entryScanResult.IsComplete = false;
         return entryScanResult;
     }
@@ -1348,7 +1355,7 @@ public partial class FileScanner : IScanner
                 limitBytes: 0,
                 plan.IgnoreRules,
                 plan.PolicyNameLookup,
-                diagnostics: options.Diagnostics);
+                options: options);
             var issues = result.Issues as List<ScanFinding> ?? result.Issues.ToList();
             var archiveResult = await ScanArchiveAsync(
                 measuredStream,
@@ -1378,7 +1385,7 @@ public partial class FileScanner : IScanner
                 return await ScanStreamInternalAsync(Stream.Null, plan.Optimizer, scopedPolicyMap,
                     fileName, ext, name, exposure, owner, aclEntries, cancellationToken,
                     ruleStats, limitBytes: 0, ignoreRules: plan.IgnoreRules, policyLookup: plan.PolicyNameLookup,
-                    diagnostics: options.Diagnostics);
+                    options: options);
 
             var extraction = _contentExtractor.ExtractWithResult(measuredStream, ext, options, cancellationToken);
             LogIncompleteExtraction(fileName, extraction);
@@ -1386,7 +1393,7 @@ public partial class FileScanner : IScanner
             var result = await ScanStreamInternalAsync(textStream, plan.Optimizer, scopedPolicyMap,
                 fileName, ext, name, exposure, owner, aclEntries, cancellationToken,
                 ruleStats, ignoreRules: plan.IgnoreRules, policyLookup: plan.PolicyNameLookup,
-                diagnostics: options.Diagnostics);
+                options: options);
             result.IsComplete &= extraction.IsComplete;
             result.IncompleteReason ??= extraction.Error;
             result.HasUnexpectedInspectionFailure |= extraction.HasUnexpectedFailure;
@@ -1408,11 +1415,13 @@ public partial class FileScanner : IScanner
             limitBytes: null,
             plan.IgnoreRules,
             plan.PolicyNameLookup,
-            diagnostics: options.Diagnostics);
+            options: options);
     }
 
-    private async Task<ScanResult> ScanStreamInternalAsync(Stream stream, ClassifierOptimizer optimizer, Dictionary<Guid, List<Policy>> policyMap, string fileName, string ext, string name, string exposure, string owner, List<AclEntry> aclEntries, CancellationToken cancellationToken, System.Collections.Concurrent.ConcurrentDictionary<string, int>? ruleStats = null, long? limitBytes = null, IEnumerable<IgnoreRule>? ignoreRules = null, Dictionary<string, Policy>? policyLookup = null, List<ClassifierOptimizer>? preparedSubOptimizers = null, bool preflightCompleted = false, Encoding? preparedEncoding = null, bool rejectBinary = false, ScanDiagnostics? diagnostics = null)
+    private async Task<ScanResult> ScanStreamInternalAsync(Stream stream, ClassifierOptimizer optimizer, Dictionary<Guid, List<Policy>> policyMap, string fileName, string ext, string name, string exposure, string owner, List<AclEntry> aclEntries, CancellationToken cancellationToken, System.Collections.Concurrent.ConcurrentDictionary<string, int>? ruleStats = null, long? limitBytes = null, IEnumerable<IgnoreRule>? ignoreRules = null, Dictionary<string, Policy>? policyLookup = null, List<ClassifierOptimizer>? preparedSubOptimizers = null, bool preflightCompleted = false, Encoding? preparedEncoding = null, bool rejectBinary = false, ScanOptions? options = null)
     {
+        var diagnostics = options?.Diagnostics;
+        var enableLlmValidation = options?.EnableLlmValidation == true;
         var result = new ScanResult();
         List<ScanFinding>? issues = null;
         List<ClassifierOptimizer>? subOptimizers = preparedSubOptimizers;
@@ -1428,6 +1437,7 @@ public partial class FileScanner : IScanner
         foreach (var metadataMatch in optimizer.GetMetadataMatches(fileName, name))
         {
             if (!PathsReferToSameScope(metadataMatch.ResourcePath, fileName)) continue;
+            if (!TryValidateMetadataMatch(metadataMatch, out var confidence)) continue;
 
             var classifier = metadataMatch.Classifier;
             result.AddMatchedClassifier(classifier.Name);
@@ -1445,15 +1455,20 @@ public partial class FileScanner : IScanner
                         RuleName = policy.Name,
                         PolicyName = policy.Name,
                         ClassifierName = classifier.Name,
+                        ClassifierDescription = classifier.Description,
                         ResourcePath = metadataMatch.ResourcePath,
+                        MetadataTarget = metadataMatch.Target,
+                        MetadataValue = metadataMatch.Value,
                         Severity = policy.Severity,
+                        Confidence = confidence,
                         ConfidenceLevel = ConfidenceLevel.High,
                         RedactedValue = "[METADATA MATCH]",
                         Exposure = exposure,
                         Owner = owner,
                         DetectedAt = DateTime.UtcNow,
                         AclEntries = aclEntries,
-                        IsReportOnly = policy.IsReportOnly
+                        IsReportOnly = policy.IsReportOnly,
+                        LlmDeterministicValidator = classifier.Validator ?? string.Empty
                     });
 
                     if (policy.StopOnMatch)
@@ -1576,7 +1591,7 @@ public partial class FileScanner : IScanner
                     {
                         foreach (var c in chunkClassifiers) result.AddMatchedClassifier(c.Name);
 
-                        stop = ScanChunk(span, chunkClassifiers, policyMap, fileName, ext, name, exposure, owner, aclEntries, optimizer, totalCharsDecoded, ref issues, subOptimizers, ruleStats, bufferOffset);
+                        stop = ScanChunk(span, chunkClassifiers, policyMap, fileName, ext, name, exposure, owner, aclEntries, optimizer, totalCharsDecoded, ref issues, enableLlmValidation, subOptimizers, ruleStats, bufferOffset);
                     }
                     diagnostics?.RecordRuleEvaluation(Stopwatch.GetTimestamp() - ruleEvaluationStarted);
                     if (stop) break;
@@ -1601,7 +1616,7 @@ public partial class FileScanner : IScanner
         return result;
     }
 
-    private ScanResult ScanBuffer(ReadOnlySpan<char> content, ClassifierOptimizer optimizer, Dictionary<Guid, List<Policy>> policyMap, string filePath, string ext, string name, string exposure, string owner, List<AclEntry> aclEntries, List<ClassifierOptimizer>? subOptimizers = null, System.Collections.Concurrent.ConcurrentDictionary<string, int>? ruleStats = null, Dictionary<string, Policy>? policyLookup = null)
+    private ScanResult ScanBuffer(ReadOnlySpan<char> content, ClassifierOptimizer optimizer, Dictionary<Guid, List<Policy>> policyMap, string filePath, string ext, string name, string exposure, string owner, List<AclEntry> aclEntries, List<ClassifierOptimizer>? subOptimizers = null, System.Collections.Concurrent.ConcurrentDictionary<string, int>? ruleStats = null, Dictionary<string, Policy>? policyLookup = null, bool enableLlmValidation = false)
     {
         var result = new ScanResult();
         var classifiers = new HashSet<Classifier>();
@@ -1619,12 +1634,12 @@ public partial class FileScanner : IScanner
         if (classifiers.Count == 0) return result;
 
         List<ScanFinding>? issues = null;
-        ScanChunk(content, classifiers, policyMap, filePath, ext, name, exposure, owner, aclEntries, optimizer, 0, ref issues, subOptimizers, ruleStats);
+        ScanChunk(content, classifiers, policyMap, filePath, ext, name, exposure, owner, aclEntries, optimizer, 0, ref issues, enableLlmValidation, subOptimizers, ruleStats);
         result.Issues = AggregateIssues(issues, policyLookup);
         return result;
     }
 
-    private bool ScanChunk(ReadOnlySpan<char> chunk, IEnumerable<Classifier> classifiers, Dictionary<Guid, List<Policy>> policyMap, string filePath, string ext, string name, string exposure, string owner, List<AclEntry> aclEntries, ClassifierOptimizer optimizer, long offset, ref List<ScanFinding>? issues, List<ClassifierOptimizer>? subOptimizers = null, System.Collections.Concurrent.ConcurrentDictionary<string, int>? ruleStats = null, int overlapLength = 0)
+    private bool ScanChunk(ReadOnlySpan<char> chunk, IEnumerable<Classifier> classifiers, Dictionary<Guid, List<Policy>> policyMap, string filePath, string ext, string name, string exposure, string owner, List<AclEntry> aclEntries, ClassifierOptimizer optimizer, long offset, ref List<ScanFinding>? issues, bool enableLlmValidation, List<ClassifierOptimizer>? subOptimizers = null, System.Collections.Concurrent.ConcurrentDictionary<string, int>? ruleStats = null, int overlapLength = 0)
     {
         foreach (var classifier in classifiers)
         {
@@ -1658,39 +1673,12 @@ public partial class FileScanner : IScanner
                     // repeating the same context allocation and validator call for every policy.
                     double confidence = match.Confidence;
                     var secret = match.Value;
-                    var enableLlmValidation = classifier.EnableLlmValidation;
                     var needsValidationContext = enableLlmValidation || !string.IsNullOrEmpty(classifier.Validator);
                     var validationContext = needsValidationContext
                         ? BuildValidationContext(chunk, match.Index, match.Length)
                         : string.Empty;
-                    if (!string.IsNullOrEmpty(classifier.Validator))
-                    {
-                        var validator = _validatorFactory.GetValidator(classifier.Validator);
-                        if (validator == null)
-                        {
-                            _logger.LogWarning(
-                                "Skipping match for classifier {ClassifierName} in {Path} because validator {ValidatorName} is not registered.",
-                                classifier.Name,
-                                filePath,
-                                classifier.Validator);
-                            continue;
-                        }
-
-                        var contextStart = Math.Max(0, match.Index - ValidationContextRadius);
-                        var validation = validator.Validate(new ValidationContext
-                        {
-                            Candidate = secret,
-                            FilePath = filePath,
-                            FullFileContent = validationContext,
-                            Index = match.Index - contextStart
-                        });
-                        if (!validation.IsValid)
-                        {
-                            continue;
-                        }
-
-                        confidence = validation.Confidence;
-                    }
+                    var contextIndex = Math.Min(match.Index, ValidationContextRadius);
+                    if (!TryValidateMatch(classifier, secret, filePath, validationContext, contextIndex, ref confidence)) continue;
 
                     var valueHash = HashSecret(secret);
                     var snippet = BuildSnippet(chunk, match.Index, match.Length);
@@ -1703,6 +1691,7 @@ public partial class FileScanner : IScanner
                             RuleName = policy.Name,
                             PolicyName = policy.Name,
                             ClassifierName = classifier.Name,
+                            ClassifierDescription = classifier.Description,
                             ResourcePath = filePath,
                             Severity = policy.Severity,
                             RedactedValue = secret,
@@ -1736,6 +1725,37 @@ public partial class FileScanner : IScanner
             }
         }
         return false;
+    }
+
+    internal bool TryValidateMetadataMatch(ClassifierOptimizer.MetadataMatch match, out double confidence)
+    {
+        confidence = 1;
+        var value = match.Value ?? match.ResourcePath;
+        return TryValidateMatch(match.Classifier, value, match.ResourcePath, value, 0, ref confidence);
+    }
+
+    private bool TryValidateMatch(Classifier classifier, string candidate, string path, string context, int index, ref double confidence)
+    {
+        if (string.IsNullOrEmpty(classifier.Validator)) return true;
+
+        var validator = _validatorFactory.GetValidator(classifier.Validator);
+        if (validator is null)
+        {
+            _logger.LogWarning("Skipping match for classifier {ClassifierName} in {Path} because validator {ValidatorName} is not registered.",
+                classifier.Name, path, classifier.Validator);
+            return false;
+        }
+
+        var validation = validator.Validate(new ValidationContext
+        {
+            Candidate = candidate,
+            FilePath = path,
+            FullFileContent = context,
+            Index = index
+        });
+        if (!validation.IsValid) return false;
+        confidence = validation.Confidence;
+        return true;
     }
 
     private void LogIncompleteExtraction(string path, ContentExtractionResult extraction)

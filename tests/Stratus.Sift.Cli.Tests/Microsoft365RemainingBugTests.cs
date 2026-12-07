@@ -420,7 +420,6 @@ public sealed class Microsoft365RemainingBugTests
         var rule = new Classifier
         {
             Name = "Secret",
-            EnableLlmValidation = false,
             Matches =
             [new ClassifierMatch { Target = RuleTarget.Content, Patterns = ["secret"], IncludedExtensions = [extension] }]
         };

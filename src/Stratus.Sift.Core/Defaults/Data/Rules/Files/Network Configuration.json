@@ -12,6 +12,5 @@
         ".pcapng"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

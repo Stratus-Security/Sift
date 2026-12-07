@@ -15,7 +15,6 @@
       ]
     }
   ],
-  "EnableLlmValidation": false,
   "SubRules": [
     {
       "Name": "Network Device Credential",

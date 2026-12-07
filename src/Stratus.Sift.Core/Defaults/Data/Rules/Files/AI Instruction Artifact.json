@@ -30,6 +30,5 @@
         ".prompty"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

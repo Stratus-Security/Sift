@@ -13,7 +13,6 @@
       ]
     }
   ],
-  "EnableLlmValidation": false,
   "SubRules": [
     {
       "Name": "Unattend Password",
@@ -31,8 +30,7 @@
             "AutoLogon"
           ]
         }
-      ],
-      "EnableLlmValidation": false
+      ]
     }
   ]
 }

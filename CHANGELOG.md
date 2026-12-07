@@ -33,6 +33,8 @@
 
 ### LLM validation
 
+- Validate metadata as well as content when `--llm-validate` is enabled. Built-in validators run first, and rule-level LLM opt-outs have been removed.
+- Use the full prompt to identify reusable verdicts. Report skipped and failed validations in the scan summary, and reject incomplete model replies as errors.
 - Disable Ollama thinking by default with an explicit `think: false`. Add `--llm-think off|on|low|medium|high|xhigh` to all scan commands and `analyze` to choose a mode or a model-supported level.
 - Include the thinking setting in validation cache keys and LLM-enabled scan resume scopes so changing it does not reuse earlier validation results.
 

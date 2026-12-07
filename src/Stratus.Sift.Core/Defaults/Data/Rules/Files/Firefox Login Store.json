@@ -12,7 +12,6 @@
       ]
     }
   ],
-  "EnableLlmValidation": false,
   "SubRules": [
     {
       "Name": "Firefox Encrypted Credential",
@@ -28,8 +27,7 @@
             "encryptedPassword"
           ]
         }
-      ],
-      "EnableLlmValidation": false
+      ]
     }
   ]
 }

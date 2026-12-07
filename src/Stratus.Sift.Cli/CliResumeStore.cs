@@ -661,8 +661,8 @@ internal static class CliResumeIdentity
 {
     // These Windows x64 releases used Core's build ID for the same bundled rules.
     internal const string BundledRulesFromLegacyReleases = "2aaaeea92969a64e0cc111d4b3da6b112c8c41903babdddab99841ce33ff1260";
-    // Explicit parent severities and implicit ignore enables produce the same results as the legacy catalog.
-    private const string BundledRulesWithEquivalentDefaults = "56a23acf2431d809e03f5491ac3b58321a43a10d4ab918f8b0a8c6914b128b94";
+    // Removing the rule-level LLM switch preserves detection. LLM scans version their validation separately.
+    private const string BundledRulesWithEquivalentDefaults = "ef42e3d1f68de7c876f2fa0fcc5f1d57aedfa6e668dd371224ca9380053c92fe";
     private static readonly (string Fingerprint, string Release)[] LegacyWindowsRuleFingerprints =
     [
         ("f69c2648bcbc4bf5ba0f39b173b89859", "v0.1.73"),
@@ -750,19 +750,25 @@ internal static class CliResumeIdentity
 
         if (!changed) return fingerprint;
 
-        var bytes = Encoding.UTF8.GetBytes($"metadata-regex-v2\0{fingerprint}");
+        return VersionRuleFingerprint(fingerprint, "metadata-regex-v2");
+    }
+
+    internal static string VersionRuleFingerprint(string fingerprint, string version)
+    {
+        var bytes = Encoding.UTF8.GetBytes($"{version}\0{fingerprint}");
         return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     }
 
     internal static IReadOnlyList<(string Fingerprint, string? Release)> GetCompatibleRuleFingerprints(
         string providerName, string? rulesPath, string currentFingerprint, bool includeLegacyCandidates = false,
-        string? legacyCustomFingerprint = null)
+        IReadOnlyList<string>? legacyFingerprints = null)
     {
         if (includeLegacyCandidates)
         {
             var candidates = new List<(string, string?)> { (currentFingerprint, null) };
-            if (legacyCustomFingerprint is not null) candidates.Add((legacyCustomFingerprint, null));
-            if (currentFingerprint != BundledRulesFromLegacyReleases) candidates.Add((BundledRulesFromLegacyReleases, null));
+            foreach (var fingerprint in legacyFingerprints ?? []) candidates.Add((fingerprint, null));
+            if (candidates.All(candidate => candidate.Item1 != BundledRulesFromLegacyReleases))
+                candidates.Add((BundledRulesFromLegacyReleases, null));
             foreach (var candidate in LegacyWindowsRuleFingerprints) candidates.Add(candidate);
             return candidates;
         }

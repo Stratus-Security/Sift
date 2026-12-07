@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Stratus.Sift.Cli;
 using Stratus.Sift.Core.Enums;
+using Stratus.Sift.Core.Validation;
 
 namespace Stratus.Sift.Cli.Tests;
 
@@ -361,7 +362,7 @@ public sealed class CliAnalysisRunnerTests : IDisposable
 
         Assert.Equal("sk-prod-abcdefghijklmnopqrstuvwxyz123456", issue.LlmValidationCandidate);
         Assert.Equal(storedFinding.Snippet, issue.LlmValidationContext);
-        Assert.Equal("classifier-validation.v4", issue.LlmPromptVersion);
+        Assert.Equal(OllamaLlmClassifierValidator.PromptVersion, issue.LlmPromptVersion);
     }
 
     [Fact]

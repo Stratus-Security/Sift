@@ -26,6 +26,5 @@
       ]
     }
   ],
-  "Validator": "Iban",
-  "EnableLlmValidation": false
+  "Validator": "Iban"
 }

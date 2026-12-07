@@ -9,7 +9,10 @@ public sealed class ScanFinding
     public string RuleName { get; set; } = string.Empty;
     public string PolicyName { get; set; } = string.Empty;
     public string ClassifierName { get; set; } = string.Empty;
+    public string? ClassifierDescription { get; set; }
     public string ResourcePath { get; set; } = string.Empty;
+    public RuleTarget? MetadataTarget { get; set; }
+    public string? MetadataValue { get; set; }
     public Severity Severity { get; set; }
     public double Confidence { get; set; } = 1;
     public ConfidenceLevel ConfidenceLevel { get; set; } = ConfidenceLevel.Medium;

@@ -29,6 +29,5 @@
       ]
     }
   ],
-  "Validator": "AustralianMedicare",
-  "EnableLlmValidation": false
+  "Validator": "AustralianMedicare"
 }

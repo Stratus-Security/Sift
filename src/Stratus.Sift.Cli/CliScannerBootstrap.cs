@@ -2,6 +2,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Stratus.Sift.Core.Models;
+using Stratus.Sift.Core.Defaults;
+using Stratus.Sift.Core.Enums;
+using Stratus.Sift.Core.Validation;
 using Stratus.Sift.Scanner.Services;
 using Stratus.Sift.Scanner.Models;
 
@@ -15,7 +18,7 @@ internal sealed class CliScannerSession : IAsyncDisposable
         Dictionary<Guid, List<Policy>> policyMap,
         List<IgnoreRule> ignoreRules,
         string ruleFingerprint,
-        string? legacyCustomRuleFingerprint)
+        IReadOnlyList<string> legacyRuleFingerprints)
     {
         Host = host;
         Optimizer = optimizer;
@@ -23,7 +26,7 @@ internal sealed class CliScannerSession : IAsyncDisposable
         IgnoreRules = ignoreRules;
         Plan = ScannerExecutionPlan.Create(optimizer, policyMap, ignoreRules);
         RuleFingerprint = ruleFingerprint;
-        LegacyCustomRuleFingerprint = legacyCustomRuleFingerprint;
+        LegacyRuleFingerprints = legacyRuleFingerprints;
     }
 
     public IHost Host { get; }
@@ -32,7 +35,7 @@ internal sealed class CliScannerSession : IAsyncDisposable
     public List<IgnoreRule> IgnoreRules { get; }
     public ScannerExecutionPlan Plan { get; }
     public string RuleFingerprint { get; }
-    public string? LegacyCustomRuleFingerprint { get; }
+    public IReadOnlyList<string> LegacyRuleFingerprints { get; }
 
     public async ValueTask DisposeAsync()
     {
@@ -51,7 +54,8 @@ internal static class CliScannerBootstrap
     internal static async Task<CliScannerSession> InitializeScannerAsync(
         string? rulesPath,
         Func<IHost> hostFactory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool validateWithLlm = false)
     {
         var host = hostFactory();
 
@@ -73,13 +77,26 @@ internal static class CliScannerBootstrap
             var fingerprint = string.IsNullOrWhiteSpace(rulesPath)
                 ? fileFingerprint
                 : CliResumeIdentity.ApplyMetadataRegexVersion(fileFingerprint, catalog.Classifiers);
+            var legacyFingerprints = new List<string>();
+            if (fingerprint != fileFingerprint) legacyFingerprints.Add(fileFingerprint);
+            if (DataPolicyConventions.EnumerateClassifiers(classifiers).Any(classifier =>
+                !string.IsNullOrWhiteSpace(classifier.Validator) && classifier.Matches.Any(match => match.Target != RuleTarget.Content)))
+            {
+                legacyFingerprints.Insert(0, fingerprint);
+                fingerprint = CliResumeIdentity.VersionRuleFingerprint(fingerprint, "metadata-validators-v1");
+            }
+            if (validateWithLlm)
+            {
+                legacyFingerprints.Insert(0, fingerprint);
+                fingerprint = CliResumeIdentity.VersionRuleFingerprint(fingerprint, OllamaLlmClassifierValidator.PromptVersion);
+            }
             return new CliScannerSession(
                 host,
                 optimizer,
                 BuildPolicyMap(policies),
                 ignoreRules,
                 fingerprint,
-                fingerprint == fileFingerprint ? null : fileFingerprint);
+                legacyFingerprints);
         }
         catch
         {

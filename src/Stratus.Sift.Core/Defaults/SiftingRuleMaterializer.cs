@@ -49,8 +49,7 @@ public static class SiftingRuleMaterializer
             Description = rule.Description,
             Matches = rule.Matches ?? [],
             Validator = rule.Validator,
-            EntropyThreshold = rule.EntropyThreshold,
-            EnableLlmValidation = rule.EnableLlmValidation
+            EntropyThreshold = rule.EntropyThreshold
         };
 
         foreach (var subRule in rule.SubRules ?? [])

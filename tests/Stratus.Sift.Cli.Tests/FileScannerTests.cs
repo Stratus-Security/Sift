@@ -327,7 +327,7 @@ public class FileScannerTests : IDisposable
     }
 
     [Fact]
-    public void ScanFile_ShouldNotPopulateLlmPayload_WhenClassifierDisablesLlmValidation()
+    public void ScanFile_ShouldNotPopulateLlmPayload_WhenLlmValidationIsOff()
     {
         var filePath = Path.Combine(_tempDirectory, "jwt.txt");
         File.WriteAllText(filePath, "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.signature");
@@ -339,8 +339,6 @@ public class FileScannerTests : IDisposable
             keywords: new List<string> { "Bearer" },
             extensions: new List<string> { ".txt" });
 
-        classifiers[0].EnableLlmValidation = false;
-
         var scanner = new FileScanner(NullLogger<FileScanner>.Instance, new ContentExtractor(), new ValidatorFactory(Enumerable.Empty<IValidator>()));
 
         var findings = scanner.ScanFile(filePath, classifiers, policies).ToList();
@@ -349,6 +347,33 @@ public class FileScannerTests : IDisposable
         Assert.True(string.IsNullOrEmpty(finding.LlmValidationCandidate));
         Assert.True(string.IsNullOrEmpty(finding.LlmValidationContext));
         Assert.True(string.IsNullOrEmpty(finding.LlmPromptVersion));
+    }
+
+    [Theory]
+    [InlineData(RuleTarget.Content)]
+    [InlineData(RuleTarget.FileName)]
+    public void ScanFile_RunsTheBuiltInValidatorBeforeProducingLlmEvidence(RuleTarget target)
+    {
+        const string valid = "79927398713";
+        const string invalid = "79927398714";
+        var rejectedFile = Path.Combine(_tempDirectory, invalid + ".txt");
+        var acceptedFile = Path.Combine(_tempDirectory, valid + ".txt");
+        File.WriteAllText(rejectedFile, invalid);
+        File.WriteAllText(acceptedFile, valid);
+
+        var (classifiers, policies) = CreateConfig("Checksum fixture", ["[0-9]{11}"], Severity.High, extensions: [".txt"]);
+        classifiers[0].Validator = "Luhn";
+        classifiers[0].Matches[0].Target = target;
+        var scanner = new FileScanner(NullLogger<FileScanner>.Instance, new ContentExtractor(), new ValidatorFactory([new LuhnValidator()]));
+        var options = new ScanOptions { EnableLlmValidation = true };
+
+        Assert.Empty(scanner.ScanFile(rejectedFile, classifiers, policies, options));
+        var finding = Assert.Single(scanner.ScanFile(acceptedFile, classifiers, policies, options));
+        Assert.Equal("Luhn", finding.LlmDeterministicValidator);
+        if (target == RuleTarget.Content)
+            Assert.Equal(valid, finding.LlmValidationCandidate);
+        else
+            Assert.Equal(valid + ".txt", finding.MetadataValue);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Stratus.Sift.Core.Enums;
 using Stratus.Sift.Core.Models;
 using Stratus.Sift.Core.Validation;
 
@@ -105,18 +106,45 @@ internal static class CliLlmValidationSupport
         }
     }
 
-    internal static async Task<ScanFinding?> ValidateFindingAsync(ILlmClassifierValidator? validator, ScanFinding issue, CliLlmOptions? options = null, CancellationToken cancellationToken = default)
+    internal static async Task<ScanFinding?> ValidateFindingAsync(ILlmClassifierValidator? validator, ScanFinding issue,
+        CliLlmOptions? options, CliProgressDisplay display, CancellationToken cancellationToken = default)
     {
-        if (validator == null || string.IsNullOrWhiteSpace(issue.LlmValidationCandidate))
+        if (validator == null)
         {
             return issue;
+        }
+
+        var isMetadata = CliFindingFormatter.IsMetadataFinding(issue);
+        var candidate = issue.LlmValidationCandidate;
+        if (isMetadata)
+        {
+            candidate = issue.MetadataValue switch
+            {
+                "" when issue.MetadataTarget == RuleTarget.FileExtension => "(no extension)",
+                { Length: > 0 } value => value,
+                _ => issue.ResourcePath
+            };
+        }
+
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            display.RecordLlmValidation(LlmValidationStatus.Skipped);
+            if (issue.LlmValidationStatus is null)
+            {
+                issue.LlmValidationStatus = LlmValidationStatus.Skipped;
+                issue.LlmValidationReason = "No evidence was available for validation.";
+            }
+            return options?.SensitiveOnly == true ? null : issue;
         }
 
         var result = await validator.ValidateAsync(new LlmValidationRequest
         {
             ClassifierName = issue.ClassifierName,
             ClassifierLabel = issue.RuleName,
-            Candidate = issue.LlmValidationCandidate,
+            ClassifierDescription = issue.ClassifierDescription ?? string.Empty,
+            IsMetadata = isMetadata,
+            MetadataTarget = issue.MetadataTarget,
+            Candidate = candidate,
             Snippet = issue.Snippet,
             Context = issue.LlmValidationContext,
             ResourcePath = issue.ResourcePath,
@@ -127,6 +155,7 @@ internal static class CliLlmValidationSupport
             ValueHash = issue.ValueHash
         }, cancellationToken);
 
+        display.RecordLlmValidation(result.Status);
         issue.LlmValidationStatus = result.Status;
         issue.LlmValidationModel = result.Model;
         issue.LlmValidationReason = result.Reason;
@@ -134,7 +163,7 @@ internal static class CliLlmValidationSupport
         issue.LlmIsSensitive = result.IsSensitive;
         issue.LlmSensitivityReason = result.SensitivityReason;
         issue.LlmValidatedAt = result.ValidatedAtUtc;
-        if (result.Status is Stratus.Sift.Core.Enums.LlmValidationStatus.Accepted or Stratus.Sift.Core.Enums.LlmValidationStatus.Rejected)
+        if (result.Status is LlmValidationStatus.Accepted or LlmValidationStatus.Rejected)
         {
             var llmEvidence = new JsonObject
             {
@@ -158,7 +187,7 @@ internal static class CliLlmValidationSupport
             return null;
         }
 
-        return result.Status == Stratus.Sift.Core.Enums.LlmValidationStatus.Rejected ? null : issue;
+        return result.Status == LlmValidationStatus.Rejected ? null : issue;
     }
 
     private static string MergeEvidenceJson(string? existingEvidenceJson, JsonNode? llmEvidence)

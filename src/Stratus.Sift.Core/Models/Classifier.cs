@@ -11,7 +11,6 @@ public sealed class Classifier
     public List<ClassifierMatch> Matches { get; set; } = [];
     public string? Validator { get; set; }
     public double EntropyThreshold { get; set; }
-    public bool EnableLlmValidation { get; set; } = true;
     public List<Classifier> SubClassifiers { get; set; } = [];
     public ICollection<PolicyClassifier> PolicyClassifiers { get; set; } = [];
 }

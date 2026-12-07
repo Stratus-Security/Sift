@@ -178,7 +178,6 @@ public sealed class Microsoft365CoverageTests
         var classifier = new Classifier
         {
             Name = "Private key filename",
-            EnableLlmValidation = false,
             Matches = [new ClassifierMatch { Target = RuleTarget.FileName, IsLiteral = true, Patterns = ["id_rsa"] }]
         };
         var result = await Microsoft365ReliabilityTests.ScanAsync(new SingleFileDrive(file),
@@ -209,7 +208,6 @@ public sealed class Microsoft365CoverageTests
         var classifier = new Classifier
         {
             Name = "Filename",
-            EnableLlmValidation = false,
             Matches = [new ClassifierMatch { Target = RuleTarget.FileName, IsLiteral = true, Patterns = [name] }]
         };
         var result = await Microsoft365ReliabilityTests.ScanAsync(new SingleFileDrive(file), classifiers: [classifier],

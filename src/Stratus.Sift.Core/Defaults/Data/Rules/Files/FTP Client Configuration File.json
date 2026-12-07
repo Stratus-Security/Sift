@@ -11,6 +11,5 @@
         "sftp-config.json"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

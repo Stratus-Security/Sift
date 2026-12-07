@@ -15,6 +15,5 @@
         ".pkcs12"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

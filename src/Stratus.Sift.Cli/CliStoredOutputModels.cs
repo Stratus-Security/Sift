@@ -36,6 +36,8 @@ internal sealed class CliOutputFindingRecord
 {
     public string RuleName { get; set; } = string.Empty;
     public string ClassifierName { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ClassifierDescription { get; set; }
     public string ResourcePath { get; set; } = string.Empty;
     public string Severity { get; set; } = string.Empty;
     public string ConfidenceLevel { get; set; } = string.Empty;
@@ -47,6 +49,10 @@ internal sealed class CliOutputFindingRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? LastEditedAtLocal { get; set; }
     public bool IsMetadata { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RuleTarget? MetadataTarget { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MetadataValue { get; set; }
     public string? Evidence { get; set; }
     public string RedactedValue { get; set; } = string.Empty;
     public string Snippet { get; set; } = string.Empty;

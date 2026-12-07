@@ -12,6 +12,5 @@
         ".ovf"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

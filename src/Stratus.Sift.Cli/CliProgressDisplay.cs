@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using Stratus.Sift.Connectors.Services;
+using Stratus.Sift.Core.Enums;
 using Stratus.Sift.Core.Models;
 
 namespace Stratus.Sift.Cli;
@@ -38,6 +39,7 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
     private long _filesScanned;
     private long _findings;
     private long _errors;
+    private readonly long[] _llmValidationCounts = new long[Enum.GetValues<LlmValidationStatus>().Length];
     private int _totalDrives;
     private int _completedDrives;
     private bool _completed;
@@ -396,8 +398,21 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
         WriteEvent([message], color);
     }
 
+    internal void RecordLlmValidation(LlmValidationStatus status)
+        => Interlocked.Increment(ref _llmValidationCounts[(int)status]);
+
     public void Complete(string summaryTitle)
     {
+        var accepted = Interlocked.Read(ref _llmValidationCounts[(int)LlmValidationStatus.Accepted]);
+        var rejected = Interlocked.Read(ref _llmValidationCounts[(int)LlmValidationStatus.Rejected]);
+        var skipped = Interlocked.Read(ref _llmValidationCounts[(int)LlmValidationStatus.Skipped]);
+        var failed = Interlocked.Read(ref _llmValidationCounts[(int)LlmValidationStatus.Error]);
+        if (accepted + rejected + skipped + failed > 0)
+        {
+            WriteEvent($"LLM validation: {accepted:N0} accepted, {rejected:N0} rejected, {skipped:N0} skipped, {failed:N0} failed.",
+                failed > 0 ? ConsoleColor.Yellow : ConsoleColor.Cyan);
+        }
+
         lock (ConsoleLock)
         {
             _completed = true;
@@ -816,7 +831,7 @@ internal sealed class CliProgressDisplay : IAsyncDisposable
 
     private static string? BuildSensitivityReasonLine(ScanFinding finding)
     {
-        if (finding.LlmValidationStatus != Stratus.Sift.Core.Enums.LlmValidationStatus.Accepted ||
+        if (finding.LlmValidationStatus != LlmValidationStatus.Accepted ||
             finding.LlmIsSensitive != true)
         {
             return null;

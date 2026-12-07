@@ -62,7 +62,10 @@ public sealed class Microsoft365ReliabilityTests
                 { IncludePaths = ["https://contoso.sharepoint.com/sites/Test/*"] }
             });
 
-        Assert.Equal(item.WebUrl, Assert.Single(result.Findings, f => f.ClassifierName == "Metadata rule").ResourcePath);
+        var metadata = Assert.Single(result.Findings, f => f.ClassifierName == "Metadata rule");
+        Assert.Equal(item.WebUrl, metadata.ResourcePath);
+        Assert.Equal(target, metadata.MetadataTarget);
+        Assert.Equal(target == RuleTarget.FileName ? name : ".xlsx", metadata.MetadataValue);
         Assert.Equal(includeContent ? 2 : 1, result.Findings.Count);
         Assert.Equal(includeContent ? 1 : 0, downloads);
         Assert.Equal(1, result.Scanned);
@@ -705,14 +708,12 @@ public sealed class Microsoft365ReliabilityTests
     private static Classifier MetadataRule(RuleTarget target, string pattern) => new()
     {
         Name = "Metadata rule",
-        EnableLlmValidation = false,
         Matches = [new ClassifierMatch { Target = target, Patterns = [pattern], IsLiteral = true }]
     };
 
     private static Classifier ContentRule(string extension) => new()
     {
         Name = "Test content rule",
-        EnableLlmValidation = false,
         Matches = [new ClassifierMatch { Target = RuleTarget.Content, Patterns = ["secret"], IncludedExtensions = [extension] }]
     };
 

@@ -11,6 +11,5 @@
         "mdatp_managed.json"
       ]
     }
-  ],
-  "EnableLlmValidation": false
+  ]
 }

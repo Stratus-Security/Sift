@@ -67,7 +67,6 @@ internal static class CliAnalysisRunner
 
             var replayedCount = 0;
             var filteredCount = 0;
-            var llmSkippedCount = 0;
 
             foreach (var storedFinding in document.FindingsList)
             {
@@ -80,20 +79,11 @@ internal static class CliAnalysisRunner
                 {
                     ArgumentNullException.ThrowIfNull(effectiveLlmOptions);
                     PopulateReplayValidationPayload(finding, storedFinding);
-                    if (string.IsNullOrWhiteSpace(finding.LlmValidationCandidate))
-                    {
-                        llmSkippedCount++;
-                        if (sensitiveOnly)
-                        {
-                            filteredCount++;
-                            continue;
-                        }
-                    }
-
                     var validated = await CliLlmValidationSupport.ValidateFindingAsync(
                         llmValidator,
                         finding,
                         effectiveLlmOptions,
+                        display,
                         cancellationToken);
 
                     if (validated == null)
@@ -116,13 +106,6 @@ internal static class CliAnalysisRunner
             }
 
             display.ClearCurrentPath();
-
-            if (llmValidator != null && llmSkippedCount > 0)
-            {
-                display.WriteEvent(
-                    $"Info: skipped LLM re-analysis for {llmSkippedCount:N0} finding(s) because the saved JSON did not preserve enough candidate data.",
-                    ConsoleColor.Cyan);
-            }
 
             if (filteredCount > 0)
             {
@@ -180,13 +163,16 @@ internal static class CliAnalysisRunner
             Id = Guid.NewGuid(),
             RuleName = finding.RuleName,
             ClassifierName = finding.ClassifierName,
+            ClassifierDescription = finding.ClassifierDescription,
             ResourcePath = finding.ResourcePath,
+            MetadataTarget = finding.MetadataTarget,
+            MetadataValue = finding.MetadataValue,
             Severity = Enum.TryParse<Severity>(finding.Severity, ignoreCase: true, out var severity) ? severity : Severity.Medium,
             ConfidenceLevel = Enum.TryParse<ConfidenceLevel>(finding.ConfidenceLevel, ignoreCase: true, out var confidenceLevel) ? confidenceLevel : ConfidenceLevel.Medium,
             Exposure = finding.Exposure,
             Owner = finding.Owner ?? "Unknown",
             LastEditedAtUtc = (finding.LastEditedAtLocal ?? finding.LastEditedAtUtc)?.ToUniversalTime(),
-            RedactedValue = finding.RedactedValue,
+            RedactedValue = finding.IsMetadata ? "[METADATA MATCH]" : finding.RedactedValue,
             Snippet = finding.Snippet,
             SnippetMatchStart = finding.SnippetMatchStart,
             DetectedAt = finding.DetectedAtUtc,

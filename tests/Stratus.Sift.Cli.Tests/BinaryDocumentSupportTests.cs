@@ -403,7 +403,7 @@ public sealed class BinaryDocumentSupportTests
         {
             File.WriteAllBytes(Path.Combine(inputs, "credentials.pptx"), [1, 2, 3]);
             File.WriteAllText(Path.Combine(rules, "test.json"),
-                """{"Name":"Test","Severity":"High","EnableLlmValidation":false,"Matches":[{"Target":"Content","Patterns":["secret"],"ExtensionProfile":"Documents"}]}""");
+                """{"Name":"Test","Severity":"High","Matches":[{"Target":"Content","Patterns":["secret"],"ExtensionProfile":"Documents"}]}""");
             var output = Path.Combine(directory, "result.json");
             var args = new[] { "local", "--path", inputs, "--rules", rules, "--binary", "--no-banner", "--output", output,
                 "--output-format", "json" };
@@ -511,7 +511,6 @@ public sealed class BinaryDocumentSupportTests
         var classifier = new Classifier
         {
             Name = "Secret",
-            EnableLlmValidation = false,
             Matches = [new ClassifierMatch { Target = RuleTarget.Content, Patterns = ["secret"], IncludedExtensions = [extension] }]
         };
         var policy = new Policy { Name = "Secrets", Severity = Severity.High };
