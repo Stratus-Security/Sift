@@ -59,6 +59,7 @@ jobs:
     name: Build ${{ matrix.rid }}
     needs: verify
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.rid == 'osx-arm64' }}
     permissions:
       contents: read
     strategy:
@@ -144,7 +145,7 @@ jobs:
 
   release:
     name: Publish release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.verify.result == 'success' }}
     needs:
       - verify
       - build-release
@@ -175,29 +176,46 @@ jobs:
         shell: pwsh
         run: |
           $releaseRoot = Resolve-Path 'artifacts/release'
-          $partialChecksums = @(Get-ChildItem $releaseRoot -File -Filter 'SHA256SUMS-*.txt')
-          if ($partialChecksums.Count -ne 6) {
-            throw "Expected six platform checksum files, found $($partialChecksums.Count)."
+          $expected = @(
+            @{ Rid = 'win-x64'; Name = 'sift.exe' }
+            @{ Rid = 'win-arm64'; Name = 'sift-win-arm64.exe' }
+            @{ Rid = 'linux-x64'; Name = 'sift-linux-x64' }
+            @{ Rid = 'linux-arm64'; Name = 'sift-linux-arm64' }
+            @{ Rid = 'osx-x64'; Name = 'sift-osx-x64' }
+          )
+          if (Test-Path (Join-Path $releaseRoot 'SHA256SUMS-osx-arm64.txt')) {
+            $expected += @{ Rid = 'osx-arm64'; Name = 'sift-osx-arm64' }
           }
-          foreach ($checksumFile in $partialChecksums) {
-            $lines = [System.IO.File]::ReadAllLines($checksumFile.FullName)
+          $partialChecksums = @(Get-ChildItem $releaseRoot -File -Filter 'SHA256SUMS-*.txt')
+          $expectedChecksumNames = @($expected | ForEach-Object { "SHA256SUMS-$($_.Rid).txt" })
+          if (Compare-Object $expectedChecksumNames @($partialChecksums.Name) -CaseSensitive) {
+            throw 'Release checksum files do not match the required platforms.'
+          }
+          foreach ($platform in $expected) {
+            $checksumFile = Join-Path $releaseRoot "SHA256SUMS-$($platform.Rid).txt"
+            $lines = [System.IO.File]::ReadAllLines($checksumFile)
             if ($lines.Count -ne 1) {
-              throw "Expected one binary checksum in $($checksumFile.Name), found $($lines.Count)."
+              throw "Expected one binary checksum in $checksumFile, found $($lines.Count)."
             }
-            foreach ($line in $lines) {
-              if ($line -notmatch '^([0-9a-f]{64})  (.+)$') {
-                throw "Invalid checksum line in $($checksumFile.Name): $line"
-              }
-              $asset = Join-Path $releaseRoot $Matches[2]
-              $actual = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-              if ($actual -ne $Matches[1]) {
-                throw "Checksum mismatch for $($Matches[2])."
-              }
+            if ($lines[0] -notmatch '^([0-9a-f]{64})  (.+)$') {
+              throw "Invalid checksum line in ${checksumFile}: $($lines[0])"
+            }
+            if ($Matches[2] -cne $platform.Name) {
+              throw "Unexpected binary name in ${checksumFile}: $($Matches[2])"
+            }
+            $asset = Join-Path $releaseRoot $Matches[2]
+            if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) {
+              throw "Missing release binary: $asset"
+            }
+            $actual = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $Matches[1]) {
+              throw "Checksum mismatch for $($Matches[2])."
             }
           }
           $assets = @(Get-ChildItem $releaseRoot -File | Where-Object Name -NotLike 'SHA256SUMS-*.txt' | Sort-Object Name)
-          if ($assets.Count -ne 6) {
-            throw "Expected six release binaries, found $($assets.Count)."
+          $expectedAssetNames = @($expected | ForEach-Object { $_.Name })
+          if (Compare-Object $expectedAssetNames @($assets.Name) -CaseSensitive) {
+            throw 'Release binaries do not match the verified platform checksums.'
           }
           $checksums = foreach ($asset in $assets) {
             $hash = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -208,6 +226,7 @@ jobs:
             $checksums,
             [System.Text.UTF8Encoding]::new($false))
           Remove-Item $partialChecksums.FullName -Force
+          Write-Host "Verified $($assets.Count) release binaries."
 
       - name: Create GitHub release
         shell: pwsh
@@ -224,6 +243,9 @@ jobs:
           }
           $notesPath = Join-Path $env:RUNNER_TEMP 'sift-release-notes.md'
           $notes = $unreleased.Groups['notes'].Value.Trim() + "`n`nFull change history: https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_SHA/CHANGELOG.md`n"
+          if (-not (Test-Path 'artifacts/release/sift-osx-arm64' -PathType Leaf)) {
+            $notes += "`nmacOS ARM64 binary pending. Re-run its build job when a runner is available to add it to this release.`n"
+          }
           [System.IO.File]::WriteAllText($notesPath, $notes, [System.Text.UTF8Encoding]::new($false))
           if (gh release view $tag 2>$null) {
             gh release upload $tag @assets --clobber
