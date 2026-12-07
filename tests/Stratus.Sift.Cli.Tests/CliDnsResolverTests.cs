@@ -178,16 +178,36 @@ public sealed class CliDnsResolverTests
 
         private TestDnsServer(bool truncateUdp, bool returnNxDomain, bool ignoreQueries)
         {
-            _tcp = new TcpListener(IPAddress.Loopback, 0);
-            _tcp.Start();
-            var port = ((IPEndPoint)_tcp.LocalEndpoint).Port;
-            _udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, port));
-            Endpoint = new IPEndPoint(IPAddress.Loopback, port);
+            (_udp, _tcp, Endpoint) = BindMatchingPorts();
             _truncateUdp = truncateUdp;
             _returnNxDomain = returnNxDomain;
             _ignoreQueries = ignoreQueries;
             _udpLoop = RunUdpAsync();
             _tcpLoop = RunTcpAsync();
+        }
+
+        private static (UdpClient Udp, TcpListener Tcp, IPEndPoint Endpoint) BindMatchingPorts()
+        {
+            // Windows can reserve different ephemeral ports for TCP and UDP. Let UDP
+            // choose an available port, then retry if TCP cannot use that same port.
+            for (var attempt = 0; attempt < 32; attempt++)
+            {
+                var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                var endpoint = (IPEndPoint)udp.Client.LocalEndPoint!;
+                var tcp = new TcpListener(IPAddress.Loopback, endpoint.Port);
+                try
+                {
+                    tcp.Start();
+                    return (udp, tcp, endpoint);
+                }
+                catch (SocketException exception) when (exception.SocketErrorCode is SocketError.AccessDenied or SocketError.AddressAlreadyInUse)
+                {
+                    tcp.Stop();
+                    udp.Dispose();
+                }
+            }
+
+            throw new IOException("Could not find a loopback port available to both UDP and TCP for the DNS test server.");
         }
 
         internal IPEndPoint Endpoint { get; }
