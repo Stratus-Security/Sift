@@ -51,7 +51,7 @@ Download the [release binary](#download), then use the command for your source. 
 | Active Directory shares | `.\sift.exe domain` (domain identity) | [Domain](docs/scans/domain.md) |
 | SMB host, share, subnet, or target file | `.\sift.exe network --device SRV01` | [Network](docs/scans/network.md) |
 | Microsoft 365 | `.\sift.exe m365 --sharepoint-url https://contoso.sharepoint.com --config Workloads=storage` | [Microsoft 365](docs/scans/m365.md) |
-| Slack | `.\sift.exe slack` (`SLACK_BOT_TOKEN` set) | [Slack](docs/scans/slack.md) |
+| Slack | `.\sift.exe slack --browser --workspace-url https://example.slack.com` or `SLACK_BOT_TOKEN` | [Slack](docs/scans/slack.md) |
 | Jira and Confluence | `.\sift.exe atlassian --url https://example.atlassian.net --email YOUR_EMAIL` (`ATLASSIAN_API_TOKEN` set) | [Atlassian](docs/scans/atlassian.md) |
 
 Run `.\sift.exe <command> --help` for flags. The guides cover credentials, target selection, and examples. To replay JSON findings or filter them with a local LLM, see [Analyze](docs/scans/analyze.md).

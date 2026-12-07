@@ -137,12 +137,7 @@ internal static class CliCommandFactory
                     cancellationToken, settings.ShowBanner, insecure, trackScan: true, saved, allowRules, allowIncomplete);
             }
             var config = settings.RestoreConnectorConfig();
-#if SIFT_NATIVE_AOT
-            if (settings.Browser) throw new InvalidOperationException("This Slack scan requires browser authentication. Resume it using a Sift build with browser support.");
-            Stratus.Sift.Connectors.Interfaces.IConnector? browserConnector = null;
-#else
             await using var browserConnector = settings.Browser ? new SlackBrowserConnector(insecure) : null;
-#endif
             return await CliScanRunner.RunConnectorScanAsync(settings.Type, config, settings.Binary, enumerateOnly: false,
                 rulesPath, llmOptions, outputOptions, connectorOverride: browserConnector, fullScan: false,
                 cancellationToken, settings.ShowBanner, insecure, trackScan: true, savedScan: saved,
@@ -685,7 +680,7 @@ internal static class CliCommandFactory
             AllowMultipleArgumentsPerToken = true
         };
         var common = CreateCommonScanOptions();
-        var command = new Command("slack", "Scan accessible Slack messages and attachments.\nExample: sift slack --token YOUR_SLACK_TOKEN --output findings.log")
+        var command = new Command("slack", "Scan accessible Slack messages and attachments.\nExample: sift slack --browser --workspace-url https://example.slack.com --output findings.log")
         {
             tokenOption, browserOption, workspaceUrlOption, browserChannelOption, channelOption, fullScanOption, configOption, common.Resume,
             common.Binary, common.EnumOnly, common.LlmValidate, common.LlmSensitiveOnly, common.LlmFilter,
@@ -695,13 +690,6 @@ internal static class CliCommandFactory
         AddResumeValidator(command, common.Resume, common.EnumOnly);
         command.Validators.Add(result =>
         {
-#if SIFT_NATIVE_AOT
-            if (result.GetValue(browserOption))
-            {
-                result.AddError("Interactive browser authentication is not included in Native AOT builds. Supply a Slack token instead.");
-                return;
-            }
-#endif
             if (!result.GetValue(browserOption))
             {
                 return;
@@ -723,9 +711,6 @@ internal static class CliCommandFactory
                 var insecure = result.GetValue(insecureOption);
                 if (result.GetValue(browserOption))
                 {
-#if SIFT_NATIVE_AOT
-                    throw new PlatformNotSupportedException("Interactive browser authentication is not included in Native AOT builds. Supply a Slack token instead.");
-#else
                     SetConnectorValue(config, "BrowserChannel", result.GetValue(browserChannelOption));
                     SetConnectorValue(config, "WorkspaceUrl", result.GetValue(workspaceUrlOption));
                     await using var browserConnector = new SlackBrowserConnector(insecure);
@@ -744,7 +729,6 @@ internal static class CliCommandFactory
                         insecure: insecure, trackScan: true,
                         acceptRuleChange: result.GetValue<bool>("--accept-rule-change"),
                         acceptIncompleteReport: result.GetValue<bool>("--accept-incomplete-report"), browser: true);
-#endif
                 }
 
                 SetConnectorValue(config, "Token", result.GetValue(tokenOption));
@@ -858,7 +842,7 @@ internal static class CliCommandFactory
         {
             return await action();
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested || exception is SlackBrowserLoginCancelledException)
         {
             Console.Error.WriteLine("Scan cancelled.");
             return CliExitCodes.Cancelled;

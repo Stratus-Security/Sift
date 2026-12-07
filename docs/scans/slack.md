@@ -1,13 +1,25 @@
 # Scan Slack
 
-`slack` scans messages, threads, and attachments in conversations the supplied token can access.
+`slack` scans messages, threads, and attachments your Slack login or supplied token can access.
 
 ## Before you start
 
 - Download [Sift for your system](../../README.md#download).
-- Have permission to create and install an app in the target Slack workspace, or obtain a suitable bot/user token from its owner.
+- For browser sign-in, have an account in the workspace and an installed Edge or Chrome browser.
+- For token sign-in, have permission to install a Slack app or obtain a suitable bot/user token from its owner.
 
-## 1. Create a Slack token
+## 1. Sign in with your browser
+
+The release binary can open an isolated browser profile. Sign in to Slack, complete SSO or MFA, wait for the workspace to load, then press Enter in the terminal:
+
+```powershell
+.\sift.exe slack --browser --workspace-url https://example.slack.com --enum-only
+.\sift.exe slack --browser --workspace-url https://example.slack.com --output findings.log
+```
+
+On Windows, Edge is the default. Pass `--browser-channel chrome` to use Chrome. The scan uses your own workspace access. You can resume a browser scan by signing in again.
+
+## 2. Or create a Slack token
 
 1. [Create a Slack app](https://docs.slack.dev/app-management/quickstart-app-settings/) in the target workspace.
 2. Under **OAuth & Permissions → Bot Token Scopes**, add read scopes for the conversations you need:
@@ -20,7 +32,7 @@
 
 3. Select **Install to Workspace**, approve the installation, and copy the **Bot User OAuth Token** (`xoxb-...`). [Slack's message guide](https://docs.slack.dev/messaging/retrieving-messages) explains history access. Invite the bot to private conversations it must read.
 
-## 2. Set the token
+## 3. Set the token
 
 In PowerShell, set it for the current terminal session without placing it in the scan command:
 
@@ -38,7 +50,7 @@ export SLACK_BOT_TOKEN
 
 Use `./sift` instead of `.\sift.exe` below.
 
-## 3. Check access and scan
+## 4. Check access and scan
 
 List accessible conversations, then scan their messages and attachments:
 
@@ -49,7 +61,7 @@ List accessible conversations, then scan their messages and attachments:
 
 `--binary` extracts text from [supported attached documents](../../README.md#binary-documents). A normal run reads full accessible history. After the run, clear the token with `Remove-Item Env:SLACK_BOT_TOKEN` in PowerShell or `unset SLACK_BOT_TOKEN` in Bash.
 
-## 4. Select conversations or resume
+## 5. Select conversations or resume
 
 | Option | When to use it |
 | --- | --- |
@@ -63,14 +75,6 @@ For example, scan one channel:
 ```powershell
 .\sift.exe slack --channel general --binary --output general-findings.log
 ```
-
-Non-Native-AOT builds also offer interactive user access without installing an app:
-
-```powershell
-.\sift.exe slack --browser --workspace-url https://example.slack.com --output findings.log
-```
-
-Release binaries are Native AOT and require a token.
 
 ### Resume
 

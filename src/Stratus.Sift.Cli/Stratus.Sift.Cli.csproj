@@ -43,7 +43,6 @@
     <NoWarn>$(NoWarn);IL2104;IL3053</NoWarn>
   </PropertyGroup>
   <ItemGroup Condition="'$(PublishAot)' == 'true'">
-    <Compile Remove="SlackBrowserConnector.cs" />
     <TrimmerRootAssembly Include="Kerberos.NET" />
   </ItemGroup>
   <ItemGroup>

@@ -88,10 +88,8 @@ internal static class CliScanRunner
         var scanOptions = CreateScanOptions(includeBinary, llmOptions);
         if (connector is Stratus.Sift.Connectors.Slack.SlackConnector slack)
             run?.SetLabel(slack.WorkspaceName);
-#if !SIFT_NATIVE_AOT
         if (connector is SlackBrowserConnector slackBrowser)
             run?.SetLabel(slackBrowser.WorkspaceName);
-#endif
         CliContentOptions.Apply(scanOptions, session.Host.Services.GetRequiredService<IConfiguration>(), run?.Saved?.Settings.Content ?? config);
         run?.SetContentOptions(CliContentOptions.Capture(scanOptions));
         var ruleFingerprints = CliResumeIdentity.GetCompatibleRuleFingerprints(

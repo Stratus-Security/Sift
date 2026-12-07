@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+#if !SIFT_NATIVE_AOT
 using Microsoft.Playwright;
+#endif
 using Stratus.Sift.Connectors.Interfaces;
 using Stratus.Sift.Connectors.Services;
 using Stratus.Sift.Connectors.Slack;
@@ -197,6 +199,7 @@ internal interface ISlackBrowserSession
 
 internal sealed record SlackBrowserConversation(string Id, string Name);
 
+#if !SIFT_NATIVE_AOT
 internal sealed partial class SlackBrowserSession : ISlackBrowserSession, IAsyncDisposable
 {
     private const int MaximumApiAttempts = 8;
@@ -288,7 +291,7 @@ internal sealed partial class SlackBrowserSession : ISlackBrowserSession, IAsync
             var response = Console.ReadLine();
             if (string.Equals(response?.Trim(), "cancel", StringComparison.OrdinalIgnoreCase))
             {
-                throw new OperationCanceledException("Slack browser authentication was canceled.");
+                throw new SlackBrowserLoginCancelledException();
             }
 
             if (!credentialSource.Task.IsCompleted)
@@ -576,6 +579,7 @@ internal sealed partial class SlackBrowserSession : ISlackBrowserSession, IAsync
         }
     }
 }
+#endif
 
 internal sealed partial record SlackBrowserCredential(string Token, Uri ApiBaseUri, string? WorkspaceId)
 {
@@ -620,6 +624,11 @@ internal sealed partial record SlackBrowserCredential(string Token, Uri ApiBaseU
 
         return null;
     }
+}
+
+internal sealed class SlackBrowserLoginCancelledException : OperationCanceledException
+{
+    internal SlackBrowserLoginCancelledException() : base("Slack browser authentication was canceled.") { }
 }
 
 internal sealed class SlackBrowserDrive : IRemoteDrive

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Slack browser sign-in
+
+- Support `slack --browser` in Native AOT releases with an installed Edge or Chrome browser, including resumed browser scans.
+
 ### Rule matching
 
 - Add an offline rule editor with .NET regex validation, live testing, and ruleset import and export.
